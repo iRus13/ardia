@@ -67691,3 +67691,91 @@ index 6b16a4b8afde642a821a39d26ca893b48b454766..7dad5f31a9cee36452b795a281253fe1
              .on_key_down(cx.listener(Self::tab_into_toast))
              .on_key_up(|event, _, _| crate::content::split_empty::note_key_up(&event.keystroke.key))
              .on_action(cx.listener(Self::on_run_command))
+diff --git a/crates/ardia-ui/src/keybindings.rs b/crates/ardia-ui/src/keybindings.rs
+index 585735a623208f2742e5c2d81a06d69c171797c2..b016a274ca6a8a26a4723885926ea8241e1f6780 100644
+--- a/crates/ardia-ui/src/keybindings.rs
++++ b/crates/ardia-ui/src/keybindings.rs
+@@ -30,7 +30,11 @@ pub const LITTLE_CONTEXT: &str = "LittleArdia";
+ pub const SETTINGS_CONTEXT: &str = "SettingsWindow";
+ pub const PAGE_FULL_SCREEN_CONTEXT: &str = "PageFullScreen";
+ 
+-const RESERVED_OVER_A_FULL_SCREEN_PAGE: &[&str] = &["std:toggleFullScreen:"];
++const RESERVED_OVER_A_FULL_SCREEN_PAGE: &[&str] = &[
++    "std:toggleFullScreen:",
++    "tabSwitcher:forward",
++    "tabSwitcher:backward",
++];
+ 
+ const RESERVED: &[&str] = &[
+     "newTab",
+@@ -42,6 +46,7 @@ const RESERVED: &[&str] = &[
+     "focusCommandBar",
+     "nextTab",
+     "previousTab",
++    "tabSwitcher",
+     "selectTab",
+     "selectLastTab",
+     "switchProfile",
+@@ -261,7 +266,7 @@ pub fn command_bindings(
+                     }
+                 };
+                 match (page_scoped && reserved, page_scoped && over_full_page) {
+-                    (true, _) => {
++                    (true, false) => {
+                         if let Some(clear) = scoped(name, false) {
+                             load(action_for(&source.id), clear, &mut out);
+                         }
+@@ -279,7 +284,9 @@ pub fn command_bindings(
+                             );
+                         }
+                     }
+-                    (false, false) => load(action_for(&source.id), Rc::clone(predicate), &mut out),
++                    (true, true) | (false, false) => {
++                        load(action_for(&source.id), Rc::clone(predicate), &mut out)
++                    }
+                 }
+             }
+         }
+@@ -473,6 +480,42 @@ mod tests {
+         assert!(!handled_by_platform("std:closeWindow:"));
+     }
+ 
++    #[gpui::test]
++    fn tab_switcher_bindings_are_reserved_with_native_page_focus(cx: &mut gpui::TestAppContext) {
++        let sources = default_sources(Platform::Mac, &[]);
++        let map = ShortcutMap::resolve(&sources, &Default::default());
++        cx.update(|cx| {
++            let bindings = command_bindings(&sources, &map, cx);
++            for id in ["tabSwitcher:forward", "tabSwitcher:backward"] {
++                let matching: Vec<_> = bindings
++                    .iter()
++                    .filter(|binding| {
++                        binding
++                            .action()
++                            .as_any()
++                            .downcast_ref::<RunReservedCommand>()
++                            .is_some_and(|action| action.id == id)
++                    })
++                    .collect();
++                assert!(!matching.is_empty(), "missing reserved shortcut {id}");
++                for key_context in [
++                    "ArdiaWindow BrowserWindow",
++                    "ArdiaWindow BrowserWindow PageFullScreen",
++                ] {
++                    let context = gpui::KeyContext::parse(key_context).expect("parses");
++                    assert!(
++                        matching.iter().any(|binding| {
++                            binding.predicate().is_some_and(|predicate| {
++                                predicate.eval(std::slice::from_ref(&context))
++                            })
++                        }),
++                        "{id} is not reserved in {key_context}"
++                    );
++                }
++            }
++        });
++    }
++
+     #[test]
+     fn only_the_catalog_switches_profiles_from_the_keyboard() {
+         let fixed = fixed_bindings();
