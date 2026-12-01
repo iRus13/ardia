@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Customized Ardia Nightly</title>
+    <link>https://github.com/iRus13/ardia</link>
+    <description>Signed updates for the customized macOS build.</description>
+    <item>
+      <title>Ardia 0.2.50-nightly.2</title>
+      <pubDate>Tue, 01 Dec 2026 16:55:32 GMT</pubDate>
+      <description>Based on upstream Ardia Nightly build 143 with the custom sidebar, pin colors, dark icons, and Noir Flat fallback.</description>
+      <sparkle:version>143</sparkle:version>
+      <sparkle:shortVersionString>0.2.50-nightly.2</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14</sparkle:minimumSystemVersion>
+      <sparkle:channel>nightly</sparkle:channel>
+      <enclosure url="https://github.com/iRus13/ardia/releases/download/custom-v0.2.50-nightly.2/Ardia-0.2.50-nightly.2-custom.zip" length="206815493" type="application/octet-stream" sparkle:edSignature="SO+Zp4pX4nfD6XhNu9KbcZtpaGDX4waMJovMNsRqgNsfE5lOfG9D/beoIMVMVlrYQXYOZVPfCb9sTmDANMAzAQ=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: pRRoIWGPvdl6YtXsmxjRJv1qPrEmQlV2NqJNvrxy38dUlXWZs+3O/xpfNjj+NMwr2BTwLd0UousNN9Fv0EqADA==
+length: 1402
+-->
