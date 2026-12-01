@@ -67155,3 +67155,539 @@ index 0453f9ef4cfe51e4002fc110f2f9823af75f008f..a58f7c3446aaa45738d573deebd00734
              if wanted {
                  self.sidebar_edge.empty.opened();
                  crate::window::hover_hold::note_peek_arrived(self.window_id.as_str(), now);
+diff --git a/crates/ardia-ui/src/sidebar/pinned_grid.rs b/crates/ardia-ui/src/sidebar/pinned_grid.rs
+index cbee992d8d6a07e601171488611e9cc8373045bb..1000748788f616b44810d1ea6838e494f353010f 100644
+--- a/crates/ardia-ui/src/sidebar/pinned_grid.rs
++++ b/crates/ardia-ui/src/sidebar/pinned_grid.rs
+@@ -64,30 +64,17 @@ pub fn tile_look(selection: &DockSelection) -> TileLook {
+     }
+ }
+ 
+-pub fn selected_tile_look(theme: IconTheme, c: &Chrome) -> TileLook {
++pub fn selected_tile_look(c: &Chrome) -> TileLook {
+     let style = if c.look.glass {
+         SelectionStyle::Glass
+     } else {
+         SelectionStyle::Classic
+     };
+-    let mut look = tile_look(&dock_selection(theme, &c.look.theme.roles, style));
+-    match theme {
+-        IconTheme::Blur { mean, .. } => {
+-            look.fill = look.fill.blend(hsla(mean).opacity(0.22));
+-            if let Some((_, width)) = look.ring {
+-                look.ring = Some((hsla(mean).opacity(0.9), width));
+-            }
+-        }
+-        IconTheme::Template { .. } | IconTheme::Default => {}
+-    }
+-    look
+-}
+-
+-pub(crate) fn icon_theme(c: &Chrome, tab: &Tab) -> IconTheme {
+-    c.host
+-        .icon_theme_for(tab.id.clone())
+-        .or(tab.live.icon_theme)
+-        .unwrap_or(IconTheme::Default)
++    tile_look(&dock_selection(
++        IconTheme::Default,
++        &c.look.theme.roles,
++        style,
++    ))
+ }
+ 
+ pub const MIN_TILE: f32 = 50.0;
+@@ -147,54 +134,13 @@ pub fn glass_selection(look: TileLook) -> TileLook {
+     }
+ }
+ 
+-pub fn glass_ring(look: TileLook, theme: IconTheme) -> TileLook {
++pub fn glass_ring(look: TileLook) -> TileLook {
+     TileLook {
+-        ring: look.ring.map(|(color, _)| {
+-            (
+-                match theme {
+-                    IconTheme::Blur { .. } => color,
+-                    IconTheme::Template { .. } | IconTheme::Default => Hsla::white(),
+-                },
+-                GLASS_RING,
+-            )
+-        }),
++        ring: look.ring.map(|_| (Hsla::white(), GLASS_RING)),
+         ..look
+     }
+ }
+ 
+-pub const GLOW_BIG_OUTSET: f32 = 0.75;
+-
+-pub fn glow_hue(theme: IconTheme) -> Option<crate::primitives::glass_glow::GlowHue> {
+-    let mean = match theme {
+-        IconTheme::Blur { mean, .. } | IconTheme::Template { mean, .. } => mean,
+-        IconTheme::Default => return None,
+-    };
+-    crate::primitives::glass_glow::glow_color(hsla(mean))
+-        .map(crate::primitives::glass_glow::GlowHue::Color)
+-}
+-
+-fn glass_hue(theme: IconTheme, width: f32, radius: f32, dark: bool) -> AnyElement {
+-    sized_glass_hue(theme, width, sidebar::pinned_tile_height(), radius, dark)
+-}
+-
+-pub(crate) fn sized_glass_hue(
+-    theme: IconTheme,
+-    width: f32,
+-    height: f32,
+-    radius: f32,
+-    dark: bool,
+-) -> AnyElement {
+-    let big = gpui::Bounds::new(
+-        gpui::point(px(-width * GLOW_BIG_OUTSET), px(-height * GLOW_BIG_OUTSET)),
+-        gpui::size(
+-            px(width * (1.0 + 2.0 * GLOW_BIG_OUTSET)),
+-            px(height * (1.0 + 2.0 * GLOW_BIG_OUTSET)),
+-        ),
+-    );
+-    crate::primitives::glass_glow::glass_glow(radius, 0.0, dark, glow_hue(theme), big)
+-        .into_any_element()
+-}
+-
+ fn status(c: &Chrome, tab: &Tab) -> Option<AnyElement> {
+     if !c.state.settings.show_top_app_badges {
+         return None;
+@@ -310,36 +256,17 @@ fn tile(
+     let radius = sidebar::PINNED_TILE_RADIUS;
+     let selection = (active && !quiet).then(|| {
+         let look = top_app_look(
+-            selected_tile_look(icon_theme(c, tab), c),
++            selected_tile_look(c),
+             c.state.settings.shown_selected_top_app(),
+             c.p,
+         );
+         if glass {
+-            glass_ring(glass_selection(look), icon_theme(c, tab))
++            glass_ring(glass_selection(look))
+         } else {
+             look
+         }
+     });
+     let favicon = c.favicon(tab);
+-    let backdrop = selection
+-        .filter(|_| {
+-            c.state.settings.shown_selected_top_app() == SelectedTopApp::Ring
+-                && matches!(icon_theme(c, tab), IconTheme::Blur { .. })
+-        })
+-        .and_then(|look| {
+-            c.host.pinned_backdrop(
+-                &favicon,
+-                crate::host::PinnedBackdrop {
+-                    width,
+-                    height: sidebar::pinned_tile_height(),
+-                    radius,
+-                    stroke: look.ring.map_or(0.0, |(_, stroke)| stroke),
+-                    dark: p.dark,
+-                    glass,
+-                    scale: crate::primitives::cap_letter::RETINA_PIXELS_PER_POINT,
+-                },
+-            )
+-        });
+     let marks = row_look::row_marks(c.state, tab);
+     let glyph = if quiet && c.state.settings.minimalism_pinned_icons != MinimalismPinnedIcons::Logos
+     {
+@@ -510,31 +437,15 @@ fn tile(
+             } else {
+                 Vec::new()
+             };
+-            let drawn = backdrop.clone();
+-            let theme = icon_theme(c, tab);
+-            this.when(
+-                glass && c.state.settings.shown_selected_top_app() != SelectedTopApp::Outline,
+-                |this| this.child(glass_hue(theme, width, radius, p.dark)),
+-            )
+-            .child(
++            this.child(
+                 div()
+                     .absolute()
+                     .inset_0()
+                     .rounded(px(radius))
+                     .shadow(glow)
+-                    .map(|this| match drawn {
+-                        Some(image) => this.child(
+-                            gpui::img(image)
+-                                .absolute()
+-                                .inset_0()
+-                                .size_full()
+-                                .rounded(px(radius)),
+-                        ),
+-                        None => this
+-                            .bg(look.fill)
+-                            .when_some(look.ring, |this, (color, width)| {
+-                                this.border(px(width)).border_color(color)
+-                            }),
++                    .bg(look.fill)
++                    .when_some(look.ring, |this, (color, width)| {
++                        this.border(px(width)).border_color(color)
+                     })
+                     .when_some(look.inner, |this, (color, width)| {
+                         this.child(
+@@ -1100,34 +1011,13 @@ mod tests {
+ 
+     #[test]
+     fn a_selected_glass_tile_draws_a_white_two_point_ring() {
+-        let theme = IconTheme::Default;
+-        let look = glass_ring(
+-            glass_selection(tile_look(&dock_selection(
+-                theme,
+-                &tokens::DARK,
+-                SelectionStyle::Glass,
+-            ))),
+-            theme,
+-        );
++        let look = glass_ring(glass_selection(tile_look(&dock_selection(
++            IconTheme::Default,
++            &tokens::DARK,
++            SelectionStyle::Glass,
++        ))));
+         assert_eq!(look.ring, Some((Hsla::white(), GLASS_RING)));
+         assert!(look.inner.is_none());
+-        let blur = IconTheme::Blur {
+-            mean: RgbaColor::hex(0x3366CC),
+-            spread: 0.0,
+-        };
+-        let tinted = glass_ring(
+-            TileLook {
+-                fill: Hsla::transparent_black(),
+-                ring: Some((hsla(RgbaColor::hex(0x3366CC)), 3.0)),
+-                inner: None,
+-                white_glyph: false,
+-            },
+-            blur,
+-        );
+-        assert_eq!(
+-            tinted.ring,
+-            Some((hsla(RgbaColor::hex(0x3366CC)), GLASS_RING))
+-        );
+     }
+ 
+     #[test]
+diff --git a/crates/ardia-ui/src/sidebar/tab_strip.rs b/crates/ardia-ui/src/sidebar/tab_strip.rs
+index 720aa48b36b198c5c9b267dea378d292614bd316..e4d8e35b14f8ed06c57cca3e4fa8f8d77992a91a 100644
+--- a/crates/ardia-ui/src/sidebar/tab_strip.rs
++++ b/crates/ardia-ui/src/sidebar/tab_strip.rs
+@@ -1414,36 +1414,27 @@ pub fn strip_ring_width(setting: ardia_state::settings::SelectedTopApp) -> f32 {
+     }
+ }
+ 
+-fn strip_glass_ring(c: &Chrome, tab: &Tab, outline: bool) -> Vec<AnyElement> {
++fn strip_glass_ring(c: &Chrome) -> Option<AnyElement> {
+     use crate::sidebar::pinned_grid::{
+-        glass_ring, glass_selection, icon_theme, selected_tile_look, sized_glass_hue, top_app_look,
++        glass_ring, glass_selection, selected_tile_look, top_app_look,
+     };
+     let setting = c.state.settings.shown_selected_top_app();
+-    let theme = icon_theme(c, tab);
+-    let look = glass_ring(
+-        glass_selection(top_app_look(selected_tile_look(theme, c), setting, c.p)),
+-        theme,
+-    );
++    let look = glass_ring(glass_selection(top_app_look(
++        selected_tile_look(c),
++        setting,
++        c.p,
++    )));
+     let radius = pinned_face_radius();
+-    let width = PINNED_CELL - PINNED_FACE_INSET * 2.0;
+-    let height = ITEM_HEIGHT - 1.0 - PINNED_FACE_INSET * 2.0;
+     let stroke = strip_ring_width(setting);
+-    let mut out = Vec::new();
+-    if !outline {
+-        out.push(sized_glass_hue(theme, width, height, radius, c.p.dark));
+-    }
+-    if let Some((color, _)) = look.ring.filter(|_| stroke > 0.0) {
+-        out.push(
+-            div()
+-                .absolute()
+-                .inset_0()
+-                .rounded(px(radius))
+-                .border(px(stroke))
+-                .border_color(color)
+-                .into_any_element(),
+-        );
+-    }
+-    out
++    look.ring.filter(|_| stroke > 0.0).map(|(color, _)| {
++        div()
++            .absolute()
++            .inset_0()
++            .rounded(px(radius))
++            .border(px(stroke))
++            .border_color(color)
++            .into_any_element()
++    })
+ }
+ 
+ pub fn dock_face_glass(active: bool, outline: bool) -> GlassStates {
+@@ -1587,9 +1578,7 @@ fn pinned_dock(c: &Chrome, ids: &[TabId]) -> AnyElement {
+                         GlassBacking::Native,
+                     ))
+                 })
+-                .when(glass && active, |this| {
+-                    this.children(strip_glass_ring(c, tab, outline))
+-                })
++                .when(glass && active, |this| this.children(strip_glass_ring(c)))
+                 .when(!glass && active, |this| this.bg(p.pinned_selected_fill))
+                 .when(!glass && !active, |this| {
+                     this.hover(move |s| s.bg(p.tab_hover))
+diff --git a/crates/ardia-ui/src/sidebar/tab_switcher.rs b/crates/ardia-ui/src/sidebar/tab_switcher.rs
+index 9f91819b898086039b1d2518d4238eacdfcd0f32..afbef684bea7015dc8d698361a52c6d1370e5a3d 100644
+--- a/crates/ardia-ui/src/sidebar/tab_switcher.rs
++++ b/crates/ardia-ui/src/sidebar/tab_switcher.rs
+@@ -9,11 +9,11 @@ use ardia_state::tabs::Tab;
+ use ardia_state::{Action, BrowserState, Millis, TabId};
+ use gpui::{
+     AnyElement, App, Bounds, Element, ElementId, FontWeight, GlobalElementId, Hsla,
+-    InspectorElementId, IntoElement, KeyDownEvent, LayoutId, ModifiersChangedEvent, MouseButton,
+-    ParentElement, Pixels, SharedString, Styled, Window, div, prelude::*, rgba,
++    InspectorElementId, IntoElement, LayoutId, MouseButton, ParentElement, Pixels, SharedString,
++    Styled, Window, div, prelude::*, rgba,
+ };
+ 
+-use crate::msg::{Emit, Msg};
++use crate::msg::Msg;
+ use crate::primitives::controls::shadow;
+ use crate::primitives::icons::{Icon, icon};
+ use crate::window::chrome::Chrome;
+@@ -558,8 +558,6 @@ fn sync_tabs(state: &BrowserState, window: &str) {
+ }
+ 
+ struct Watcher {
+-    window: String,
+-    emit: Emit,
+     animate: bool,
+ }
+ 
+@@ -610,37 +608,9 @@ impl Element for Watcher {
+         _bounds: Bounds<Pixels>,
+         _request_layout: &mut Self::RequestLayoutState,
+         _prepaint: &mut Self::PrepaintState,
+-        window: &mut Window,
++        _window: &mut Window,
+         _cx: &mut App,
+     ) {
+-        let key = self.window.clone();
+-        let emit = self.emit.clone();
+-        window.on_modifiers_changed(move |event: &ModifiersChangedEvent, window, cx| {
+-            let held = event.modifiers.control || event.modifiers.platform;
+-            if held || !is_open(&key) {
+-                return;
+-            }
+-            emit.send(Msg::command(COMMIT_ID), window, cx);
+-        });
+-        let key = self.window.clone();
+-        let emit = self.emit.clone();
+-        window.on_key_event(move |event: &KeyDownEvent, phase, window, cx| {
+-            if phase != gpui::DispatchPhase::Capture || !is_open(&key) {
+-                return;
+-            }
+-            match event.keystroke.key.as_str() {
+-                "escape" => {
+-                    cancel(&key);
+-                    cx.stop_propagation();
+-                    window.refresh();
+-                }
+-                "enter" => {
+-                    cx.stop_propagation();
+-                    emit.send(Msg::command(COMMIT_ID), window, cx);
+-                }
+-                _ => {}
+-            }
+-        });
+     }
+ }
+ 
+@@ -872,8 +842,6 @@ pub fn overlay(c: &Chrome) -> Option<AnyElement> {
+     let open = SWITCHERS.with(|s| s.borrow().get(&key).cloned())?;
+     let visible = open.visible(now);
+     let watcher = Watcher {
+-        window: key.clone(),
+-        emit: c.emit.clone(),
+         animate: !visible && open.view != TabSwitcherView::None,
+     };
+     if !visible {
+diff --git a/crates/ardia-ui/src/tests/browser.rs b/crates/ardia-ui/src/tests/browser.rs
+index 4a4d9ac18477ec72073915984aceead6f2616d47..7026c00230f67e45551b56d96fff7eb004d1c179 100644
+--- a/crates/ardia-ui/src/tests/browser.rs
++++ b/crates/ardia-ui/src/tests/browser.rs
+@@ -1,6 +1,9 @@
+ use ardia_state::Action;
+ use ardia_state::windows::WindowKind;
+-use gpui::{BackdropAppearance, TestAppContext, WindowBackgroundAppearance, point, px};
++use gpui::{
++    BackdropAppearance, Modifiers, TestAppContext, VisualTestContext, WindowBackgroundAppearance,
++    point, px,
++};
+ 
+ use super::support::Browser;
+ use crate::UiHost;
+@@ -372,17 +375,11 @@ fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
+             .contains("example.com")
+     );
+     browser.keys(cx, "ctrl-tab");
+-    browser
+-        .handle
+-        .update(cx, |view, window, cx| {
+-            view.handle(
+-                crate::msg::Msg::command(crate::sidebar::tab_switcher::COMMIT_ID),
+-                window,
+-                cx,
+-            )
+-        })
+-        .expect("open");
+-    cx.run_until_parked();
++    {
++        let mut input = VisualTestContext::from_window(browser.handle.into(), cx);
++        input.simulate_modifiers_change(Modifiers::none());
++        input.run_until_parked();
++    }
+     assert!(
+         browser
+             .state()
+@@ -393,6 +390,30 @@ fn closing_and_reopening_tabs_from_the_keyboard(cx: &mut TestAppContext) {
+     );
+ }
+ 
++#[gpui::test]
++fn control_shift_tab_can_cancel_or_commit_when_control_is_released(cx: &mut TestAppContext) {
++    let browser = Browser::open(cx);
++    let first = browser.active();
++    browser.new_tab(cx, "https://second.example");
++    let last = browser.new_tab(cx, "https://third.example");
++    let window = browser.window.as_str();
++
++    browser.keys(cx, "ctrl-shift-tab");
++    assert!(crate::sidebar::tab_switcher::is_open(window));
++    browser.keys(cx, "escape");
++    assert!(!crate::sidebar::tab_switcher::is_open(window));
++    assert_eq!(browser.active(), last);
++
++    browser.keys(cx, "ctrl-shift-tab");
++    {
++        let mut input = VisualTestContext::from_window(browser.handle.into(), cx);
++        input.simulate_modifiers_change(Modifiers::shift());
++        input.run_until_parked();
++    }
++    assert!(!crate::sidebar::tab_switcher::is_open(window));
++    assert_eq!(browser.active(), first);
++}
++
+ #[gpui::test]
+ fn command_s_hides_the_sidebar_and_the_edge_peeks_it_back(cx: &mut TestAppContext) {
+     let browser = Browser::open(cx);
+diff --git a/crates/ardia-ui/src/tests/sidebar_rows.rs b/crates/ardia-ui/src/tests/sidebar_rows.rs
+index ff6cce5796316e9aed489f924ef4fdefc5443358..f84bd6452d503a3b8ddbf8f7668618cf9da7beb5 100644
+--- a/crates/ardia-ui/src/tests/sidebar_rows.rs
++++ b/crates/ardia-ui/src/tests/sidebar_rows.rs
+@@ -190,9 +190,9 @@ fn change_letters_opens_under_a_top_strip_tile(cx: &mut TestAppContext) {
+ }
+ 
+ #[gpui::test]
+-fn a_selected_colourful_tile_asks_for_its_blurred_backdrop(cx: &mut TestAppContext) {
++fn pinned_tiles_keep_the_same_backdrop_when_a_colourful_site_is_selected(cx: &mut TestAppContext) {
+     let browser = Browser::open(cx);
+-    let colourful = browser.new_tab(cx, "https://www.google.com/");
++    let colourful = browser.new_tab(cx, "https://www.youtube.com/");
+     let plain = browser.new_tab(cx, "https://github.com/");
+     for tab in [&colourful, &plain] {
+         browser.act(
+@@ -206,7 +206,7 @@ fn a_selected_colourful_tile_asks_for_its_blurred_backdrop(cx: &mut TestAppConte
+     browser.host.set_icon_theme(
+         colourful.clone(),
+         ardia_theme::IconTheme::Blur {
+-            mean: ardia_theme::RgbaColor::new(0.4, 0.5, 0.6, 1.0),
++            mean: ardia_theme::RgbaColor::new(0.9, 0.1, 0.1, 1.0),
+             spread: 0.2,
+         },
+     );
+@@ -219,18 +219,18 @@ fn a_selected_colourful_tile_asks_for_its_blurred_backdrop(cx: &mut TestAppConte
+     );
+     browser.act(cx, ardia_state::Action::ActivateTab { tab: plain });
+     assert!(browser.host.pinned_backdrop_asks().is_empty());
+-    browser.act(cx, ardia_state::Action::ActivateTab { tab: colourful });
+-    let asks = browser.host.pinned_backdrop_asks();
+-    let (_, look) = asks.last().expect("asked for the backdrop");
+-    assert_eq!(
+-        look.height,
+-        ardia_theme::layout::sidebar::PINNED_TILE_HEIGHT
++    browser.act(
++        cx,
++        ardia_state::Action::ActivateTab {
++            tab: colourful.clone(),
++        },
+     );
+-    assert_eq!(
+-        look.radius,
+-        ardia_theme::layout::sidebar::PINNED_TILE_RADIUS
++    assert!(
++        browser
++            .bounds(cx, selector("tile-icon", &colourful))
++            .is_some()
+     );
+-    assert!(look.width > 0.0);
++    assert!(browser.host.pinned_backdrop_asks().is_empty());
+ }
+ 
+ #[gpui::test]
+diff --git a/crates/ardia-ui/src/window/browser_window.rs b/crates/ardia-ui/src/window/browser_window.rs
+index 6b16a4b8afde642a821a39d26ca893b48b454766..7dad5f31a9cee36452b795a281253fe158726ea8 100644
+--- a/crates/ardia-ui/src/window/browser_window.rs
++++ b/crates/ardia-ui/src/window/browser_window.rs
+@@ -2432,6 +2432,12 @@ impl BrowserWindowView {
+     }
+ 
+     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
++        use crate::sidebar::tab_switcher;
++        if tab_switcher::is_open(self.window_id.as_str()) {
++            tab_switcher::cancel(self.window_id.as_str());
++            cx.notify();
++            return;
++        }
+         let active = self
+             .state
+             .active_tab(self.window_id.as_str())
+@@ -3510,6 +3516,20 @@ impl BrowserWindowView {
+             .font_family(ui_font())
+             .text_color(p.text)
+             .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
++                use crate::sidebar::tab_switcher;
++                let key = event.keystroke.key.as_str();
++                if matches!(key, "escape" | "enter")
++                    && tab_switcher::is_open(view.window_id.as_str())
++                {
++                    cx.stop_propagation();
++                    if key == "escape" {
++                        tab_switcher::cancel(view.window_id.as_str());
++                        cx.notify();
++                    } else {
++                        view.handle(Msg::command(tab_switcher::COMMIT_ID), window, cx);
++                    }
++                    return;
++                }
+                 let active = view
+                     .state
+                     .active_tab(view.window_id.as_str())
+@@ -3521,6 +3541,17 @@ impl BrowserWindowView {
+                     window.refresh();
+                 }
+             }))
++            .on_modifiers_changed(cx.listener(
++                |view, event: &gpui::ModifiersChangedEvent, window, cx| {
++                    use crate::sidebar::tab_switcher;
++                    if !event.modifiers.control
++                        && !event.modifiers.platform
++                        && tab_switcher::is_open(view.window_id.as_str())
++                    {
++                        view.handle(Msg::command(tab_switcher::COMMIT_ID), window, cx);
++                    }
++                },
++            ))
+             .on_key_down(cx.listener(Self::tab_into_toast))
+             .on_key_up(|event, _, _| crate::content::split_empty::note_key_up(&event.keystroke.key))
+             .on_action(cx.listener(Self::on_run_command))
