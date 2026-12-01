@@ -1,0 +1,32 @@
+name: Check Ardia customization updates
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "37 3,15 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ardia-custom-update-check
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the customization
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Verify the official archive and apply the customization
+        run: python3 tools/check-release.py --output candidate
+      - name: Save the verified source patch and report
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ardia-custom-source-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 7
