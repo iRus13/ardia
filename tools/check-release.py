@@ -15,9 +15,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 PATCH = ROOT / "patches/native-macos.patch"
-PATCH_SHA = "d0c14f582c364590bcaa5eb896ea82f0a058774ee7dc6da5ebd3e3be2fb72c76"
+PATCH_SHA = "7059180abb25b85e633e0b2ff1b04da5f63731a3ace6b94e3ea3a40807f37910"
 REBASED_PATCH = ROOT / "patches/native-macos-with-upstream-pin-icons.patch"
-REBASED_PATCH_SHA = "93ae4cd3b07a4aa7a3c3ab4e27ec09e7203482f265e6d52fd3a670399cb94a46"
+REBASED_PATCH_SHA = "e47a1419947c6ee0a25a6783316864d0a928fc7b4f6d1b9742f2904816b47347"
 # The rebased recipe leaves pinned-site symbols to this reviewed upstream renderer.
 PIN_ICON_RENDERER = "crates/ardia-ui/src/primitives/favicon.rs"
 UPSTREAM_PIN_ICON_BLOB = "09dc7fef142c350bfc303b9300f8e82609a42546"
