@@ -27,19 +27,24 @@ SHA = re.compile(r"[0-9a-f]{64}")
 ARCHIVE_MAX = 512 * 1024 * 1024
 
 
-def request(url):
-    return urlopen(Request(url, headers={"User-Agent": "Ardia-custom-source-check/1"}), timeout=60)
+def request(url, github_token=None):
+    req = Request(url, headers={"User-Agent": "Ardia-custom-source-check/1"})
+    if github_token:
+        if not url.startswith(f"{API}/releases/tags/"):
+            raise ValueError("GitHub authentication is only used for the upstream release API")
+        req.add_unredirected_header("Authorization", f"Bearer {github_token}")
+    return urlopen(req, timeout=60)
 
 
-def document(url):
-    with request(url) as response:
+def document(url, github_token=None):
+    with request(url, github_token) as response:
         data = response.read(4_000_001)
     if len(data) > 4_000_000:
         raise ValueError("Release metadata exceeds its size limit")
     return data
 
 
-def discover():
+def discover(github_token=None):
     entries = []
     for item in ET.fromstring(document(APPCAST)).findall("./channel/item"):
         version = (item.findtext("title") or "").strip()
@@ -66,7 +71,7 @@ def discover():
     if not BUILD.fullmatch(length) or int(length) > ARCHIVE_MAX or not re.fullmatch(r"[A-Za-z0-9+/]{86}==", signature):
         raise ValueError("Invalid official archive length or signature")
 
-    release = json.loads(document(f"{API}/releases/tags/{tag}"))
+    release = json.loads(document(f"{API}/releases/tags/{tag}", github_token))
     if (release.get("tag_name") != tag or release.get("draft") is not False
             or release.get("prerelease") is not (channel == "nightly")):
         raise ValueError("GitHub and the official Ardia appcast disagree")
@@ -154,7 +159,7 @@ def main():
         raise ValueError("The saved customization has an unexpected SHA-256")
     with tempfile.TemporaryDirectory(prefix="ardia-source-check-") as temp:
         work = Path(temp)
-        version, build, url, size, digest, signature = discover()
+        version, build, url, size, digest, signature = discover(os.environ.pop("ARDIA_GITHUB_TOKEN", None))
         archive = args.official_archive or work / "official.zip"
         if args.official_archive is None:
             download(url, archive, size)
