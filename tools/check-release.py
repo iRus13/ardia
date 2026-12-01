@@ -1,5 +1,6 @@
 """Apply the saved macOS customization to the latest authenticated Ardia nightly."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -21,6 +22,9 @@ REBASED_PATCH_SHA = "e47a1419947c6ee0a25a6783316864d0a928fc7b4f6d1b9742f2904816b
 # The rebased recipe leaves pinned-site symbols to this reviewed upstream renderer.
 PIN_ICON_RENDERER = "crates/ardia-ui/src/primitives/favicon.rs"
 UPSTREAM_PIN_ICON_BLOB = "09dc7fef142c350bfc303b9300f8e82609a42546"
+NATIVE_143_PATCH = ROOT / "patches/native-macos-nightly2.patch"
+NATIVE_143_PATCH_SHA = "4641366ea9586e576c1760413b5c480b0df239da3886bf89831f77ff8f5d8327"
+FORK = "https://github.com/iRus13/ardia.git"
 REPO = "https://github.com/ardia-browser/ardia"
 API = "https://api.github.com/repos/ardia-browser/ardia"
 APPCAST = "https://ardia.dev/appcast.xml"
@@ -128,7 +132,7 @@ def app_commit(archive, version, build, size, expected_sha, signature):
     return commit
 
 
-def apply_patch(work, commit):
+def apply_patch(work, commit, version, build, *, publish_token=None):
     source = work / "source"
     source.mkdir()
     env = {
@@ -137,8 +141,8 @@ def apply_patch(work, commit):
     }
     base = ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "submodule.recurse=false"]
 
-    def git(*args, capture=False):
-        return subprocess.run([*base, *map(str, args)], cwd=source, env=env, timeout=180,
+    def git(*args, capture=False, extra_env=None):
+        return subprocess.run([*base, *map(str, args)], cwd=source, env={**env, **(extra_env or {})}, timeout=300,
                               check=True, stdout=subprocess.PIPE if capture else None).stdout
 
     git("init", "-q")
@@ -147,7 +151,9 @@ def apply_patch(work, commit):
         raise ValueError("The checked-out source did not match the official signed revision")
     git("checkout", "--quiet", "--detach", commit)
     renderer = git("rev-parse", "--verify", f"HEAD:{PIN_ICON_RENDERER}", capture=True).decode("ascii").strip()
-    if renderer == UPSTREAM_PIN_ICON_BLOB:
+    if build >= 143:
+        patch, expected = NATIVE_143_PATCH, NATIVE_143_PATCH_SHA
+    elif renderer == UPSTREAM_PIN_ICON_BLOB:
         patch, expected = REBASED_PATCH, REBASED_PATCH_SHA
     else:
         patch, expected = PATCH, PATCH_SHA
@@ -159,22 +165,64 @@ def apply_patch(work, commit):
                "--no-textconv", capture=True)
     if not diff:
         raise ValueError("The customization produced an empty source patch")
-    return diff, patch.name, expected, renderer
+    commit_time = git("show", "-s", "--format=%ct", commit, capture=True).decode("ascii").strip()
+    if not re.fullmatch(r"[0-9]{1,12}", commit_time):
+        raise ValueError("Invalid official commit timestamp")
+    identity = {
+        f"GIT_{kind}_{field}": value
+        for kind in ("AUTHOR", "COMMITTER")
+        for field, value in (
+            ("NAME", "github-actions[bot]"),
+            ("EMAIL", "41898282+github-actions[bot]@users.noreply.github.com"),
+            ("DATE", f"@{commit_time} +0000"),
+        )
+    }
+    # Publish a standalone source snapshot. The shallow official checkout
+    # has no history to push, and a release snapshot doesn't run upstream CI.
+    git("rm", "-q", "-r", "--cached", "--ignore-unmatch", "--", ".github/workflows")
+    tree = git("write-tree", capture=True).decode("ascii").strip()
+    revision = git("commit-tree", tree, "-m",
+                   f"Ardia {version} build {build} with macOS customizations",
+                   "-m", f"Upstream application commit {commit}\nCustomization SHA-256 {expected}",
+                   capture=True, extra_env=identity).decode("ascii").strip()
+    branch = f"customized/v{version}-{build}-{revision[:12]}"
+    if publish_token:
+        # An ordinary, non-forced push is idempotent for the same tree. It
+        # cannot replace an unrelated commit at this release-specific ref.
+        value = base64.b64encode(f"x-access-token:{publish_token}".encode()).decode()
+        git("push", "--no-verify", FORK, f"{revision}:refs/heads/{branch}", extra_env={
+            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_KEY_0": f"http.{FORK}.extraheader",
+            "GIT_CONFIG_VALUE_0": f"Authorization: Basic {value}",
+        })
+    return diff, patch.name, expected, renderer, revision, branch
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--official-archive", type=Path, help="use an already downloaded official ZIP")
+    parser.add_argument("--publish-source", action="store_true",
+                        help="push a validated release-specific source branch from GitHub Actions")
     args = parser.parse_args()
+    token = os.environ.pop("ARDIA_GITHUB_TOKEN", None)
+    if args.publish_source and (
+        os.environ.get("GITHUB_ACTIONS") != "true"
+        or os.environ.get("GITHUB_REPOSITORY", "").casefold() != "irus13/ardia"
+        or os.environ.get("GITHUB_REF") != "refs/heads/customization-updates"
+        or not token
+    ):
+        parser.error("Source publication requires the customization-updates workflow on iRus13/ardia")
     with tempfile.TemporaryDirectory(prefix="ardia-source-check-") as temp:
         work = Path(temp)
-        version, build, url, size, digest, signature = discover(os.environ.pop("ARDIA_GITHUB_TOKEN", None))
+        version, build, url, size, digest, signature = discover(token)
         archive = args.official_archive or work / "official.zip"
         if args.official_archive is None:
             download(url, archive, size)
         source = app_commit(archive, version, build, size, digest, signature)
-        patch, recipe, recipe_sha, renderer = apply_patch(work, source)
+        patch, recipe, recipe_sha, renderer, revision, branch = apply_patch(
+            work, source, version, build, publish_token=token if args.publish_source else None,
+        )
     args.output.mkdir(mode=0o700)
     (args.output / "candidate.patch").write_bytes(patch)
     report = {
@@ -183,6 +231,8 @@ def main():
         "saved_patch": recipe, "saved_patch_sha256": recipe_sha,
         "pin_icon_renderer_blob": renderer, "candidate_patch_sha256": hashlib.sha256(patch).hexdigest(),
         "patch_application": "passed",
+        "customized_commit": revision,
+        "source_branch": branch if args.publish_source else None,
     }
     (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(f"Applied {recipe} to official Ardia {version} (build {build}, source {source}).")
