@@ -1,12 +1,11 @@
-name: Check Ardia customization updates
+name: Prepare Ardia macOS updates
 
 on:
   workflow_dispatch:
   schedule:
     - cron: "37 3,15 * * *"
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: ardia-custom-update-check
@@ -14,6 +13,9 @@ concurrency:
 
 jobs:
   apply:
+    if: github.repository == 'iRus13/ardia' && github.ref == 'refs/heads/customization-updates'
+    permissions:
+      contents: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -24,7 +26,7 @@ jobs:
       - name: Verify the official archive and apply the customization
         env:
           ARDIA_GITHUB_TOKEN: ${{ github.token }}
-        run: python3 tools/check-release.py --output candidate
+        run: python3 tools/check-release.py --output candidate --publish-source
       - name: Save the verified source patch and report
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
