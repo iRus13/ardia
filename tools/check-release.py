@@ -15,7 +15,12 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 PATCH = ROOT / "patches/native-macos.patch"
-PATCH_SHA = "ac5d3db20feaeb85289a09c0fd13c31d6832bacf31d982f3957e0f48123d3bfa"
+PATCH_SHA = "d0c14f582c364590bcaa5eb896ea82f0a058774ee7dc6da5ebd3e3be2fb72c76"
+REBASED_PATCH = ROOT / "patches/native-macos-with-upstream-pin-icons.patch"
+REBASED_PATCH_SHA = "93ae4cd3b07a4aa7a3c3ab4e27ec09e7203482f265e6d52fd3a670399cb94a46"
+# The rebased recipe leaves pinned-site symbols to this reviewed upstream renderer.
+PIN_ICON_RENDERER = "crates/ardia-ui/src/primitives/favicon.rs"
+UPSTREAM_PIN_ICON_BLOB = "09dc7fef142c350bfc303b9300f8e82609a42546"
 REPO = "https://github.com/ardia-browser/ardia"
 API = "https://api.github.com/repos/ardia-browser/ardia"
 APPCAST = "https://ardia.dev/appcast.xml"
@@ -141,13 +146,20 @@ def apply_patch(work, commit):
     if git("rev-parse", "FETCH_HEAD", capture=True).decode("ascii").strip() != commit:
         raise ValueError("The checked-out source did not match the official signed revision")
     git("checkout", "--quiet", "--detach", commit)
-    git("apply", "--check", "--index", PATCH)
-    git("apply", "--index", PATCH)
+    renderer = git("rev-parse", "--verify", f"HEAD:{PIN_ICON_RENDERER}", capture=True).decode("ascii").strip()
+    if renderer == UPSTREAM_PIN_ICON_BLOB:
+        patch, expected = REBASED_PATCH, REBASED_PATCH_SHA
+    else:
+        patch, expected = PATCH, PATCH_SHA
+    if not patch.is_file() or patch.is_symlink() or hashlib.sha256(patch.read_bytes()).hexdigest() != expected:
+        raise ValueError(f"The saved customization {patch.name} has an unexpected SHA-256 or path")
+    git("apply", "--check", "--index", patch)
+    git("apply", "--index", patch)
     diff = git("diff", "--cached", "--binary", "--full-index", "--no-ext-diff",
                "--no-textconv", capture=True)
     if not diff:
         raise ValueError("The customization produced an empty source patch")
-    return diff
+    return diff, patch.name, expected, renderer
 
 
 def main():
@@ -155,8 +167,6 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--official-archive", type=Path, help="use an already downloaded official ZIP")
     args = parser.parse_args()
-    if hashlib.sha256(PATCH.read_bytes()).hexdigest() != PATCH_SHA:
-        raise ValueError("The saved customization has an unexpected SHA-256")
     with tempfile.TemporaryDirectory(prefix="ardia-source-check-") as temp:
         work = Path(temp)
         version, build, url, size, digest, signature = discover(os.environ.pop("ARDIA_GITHUB_TOKEN", None))
@@ -164,17 +174,18 @@ def main():
         if args.official_archive is None:
             download(url, archive, size)
         source = app_commit(archive, version, build, size, digest, signature)
-        patch = apply_patch(work, source)
+        patch, recipe, recipe_sha, renderer = apply_patch(work, source)
     args.output.mkdir(mode=0o700)
     (args.output / "candidate.patch").write_bytes(patch)
     report = {
         "version": version, "build": build, "official_archive_sha256": digest,
         "official_sparkle_signature": "verified", "application_commit": source,
-        "saved_patch_sha256": PATCH_SHA, "candidate_patch_sha256": hashlib.sha256(patch).hexdigest(),
+        "saved_patch": recipe, "saved_patch_sha256": recipe_sha,
+        "pin_icon_renderer_blob": renderer, "candidate_patch_sha256": hashlib.sha256(patch).hexdigest(),
         "patch_application": "passed",
     }
     (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(f"Applied the customization to official Ardia {version} (build {build}, source {source}).")
+    print(f"Applied {recipe} to official Ardia {version} (build {build}, source {source}).")
 
 
 if __name__ == "__main__":
