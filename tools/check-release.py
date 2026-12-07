@@ -23,7 +23,11 @@ REBASED_PATCH_SHA = "e47a1419947c6ee0a25a6783316864d0a928fc7b4f6d1b9742f2904816b
 PIN_ICON_RENDERER = "crates/ardia-ui/src/primitives/favicon.rs"
 UPSTREAM_PIN_ICON_BLOB = "09dc7fef142c350bfc303b9300f8e82609a42546"
 NATIVE_143_PATCH = ROOT / "patches/native-macos-nightly2.patch"
+NATIVE_143_BASE = "19f4890dd47ea99c92759b9f7d45001eca982aae"
 NATIVE_143_PATCH_SHA = "583df5f4f1da044354ff657a2826f35ce603670a444453d6296862a38560ff60"
+NATIVE_151_PATCH = ROOT / "patches/native-macos-nightly4.patch"
+NATIVE_151_BASE = "bfc998b08c7f164129b939d65ab91cfff480a2f8"
+NATIVE_151_PATCH_SHA = "6502e0f2d6af424dbd72efafe25e78253cf6774fdd6b5542bafbdb4ab029e136"
 FORK = "https://github.com/iRus13/ardia.git"
 REPO = "https://github.com/ardia-browser/ardia"
 API = "https://api.github.com/repos/ardia-browser/ardia"
@@ -151,16 +155,53 @@ def apply_patch(work, commit, version, build, *, publish_token=None):
         raise ValueError("The checked-out source did not match the official signed revision")
     git("checkout", "--quiet", "--detach", commit)
     renderer = git("rev-parse", "--verify", f"HEAD:{PIN_ICON_RENDERER}", capture=True).decode("ascii").strip()
-    if build >= 143:
+    merge_base = None
+    if build >= 151:
+        patch, expected = NATIVE_151_PATCH, NATIVE_151_PATCH_SHA
+        if build > 151:
+            merge_base = NATIVE_151_BASE
+    elif build >= 143:
         patch, expected = NATIVE_143_PATCH, NATIVE_143_PATCH_SHA
+        if build > 143:
+            merge_base = NATIVE_143_BASE
     elif renderer == UPSTREAM_PIN_ICON_BLOB:
         patch, expected = REBASED_PATCH, REBASED_PATCH_SHA
     else:
         patch, expected = PATCH, PATCH_SHA
     if not patch.is_file() or patch.is_symlink() or hashlib.sha256(patch.read_bytes()).hexdigest() != expected:
         raise ValueError(f"The saved customization {patch.name} has an unexpected SHA-256 or path")
-    git("apply", "--check", "--index", patch)
-    git("apply", "--index", patch)
+    application_method = "exact"
+    try:
+        git("apply", "--check", "--index", patch)
+    except subprocess.CalledProcessError:
+        if merge_base is None:
+            raise
+        git("fetch", "--quiet", "--depth=1", "--no-tags", REPO + ".git", merge_base)
+        if git("rev-parse", "FETCH_HEAD", capture=True).decode("ascii").strip() != merge_base:
+            raise ValueError("The patch base did not match its pinned upstream revision")
+        try:
+            git("apply", "--3way", "--index", patch)
+        except subprocess.CalledProcessError as error:
+            conflicts = git("diff", "--name-only", "--diff-filter=U", capture=True)
+            if conflicts:
+                raise ValueError(
+                    f"Customizations need a port for Ardia {version} build {build}:\n"
+                    + conflicts.decode("utf-8").rstrip()
+                ) from error
+            raise
+        if git("ls-files", "--unmerged", capture=True):
+            raise ValueError("The three-way customization merge still has unresolved files")
+        git("diff", "--cached", "--check")
+        application_method = "three-way"
+    else:
+        git("apply", "--index", patch)
+    if patch == NATIVE_151_PATCH:
+        if (not NATIVE_143_PATCH.is_file() or NATIVE_143_PATCH.is_symlink()
+                or hashlib.sha256(NATIVE_143_PATCH.read_bytes()).hexdigest() != NATIVE_143_PATCH_SHA):
+            raise ValueError("The shared dark icon patch has an unexpected SHA-256 or path")
+        artwork = "--include=apps/browser/macos/Ardia-macOS/Assets.xcassets/AppIcon-*-dark.imageset/*"
+        git("apply", "--check", "--index", artwork, NATIVE_143_PATCH)
+        git("apply", "--index", artwork, NATIVE_143_PATCH)
     diff = git("diff", "--cached", "--binary", "--full-index", "--no-ext-diff",
                "--no-textconv", capture=True)
     if not diff:
@@ -195,7 +236,7 @@ def apply_patch(work, commit, version, build, *, publish_token=None):
             "GIT_CONFIG_KEY_0": f"http.{FORK}.extraheader",
             "GIT_CONFIG_VALUE_0": f"Authorization: Basic {value}",
         })
-    return diff, patch.name, expected, renderer, revision, branch
+    return diff, patch.name, expected, renderer, revision, branch, application_method
 
 
 def main():
@@ -220,7 +261,7 @@ def main():
         if args.official_archive is None:
             download(url, archive, size)
         source = app_commit(archive, version, build, size, digest, signature)
-        patch, recipe, recipe_sha, renderer, revision, branch = apply_patch(
+        patch, recipe, recipe_sha, renderer, revision, branch, application_method = apply_patch(
             work, source, version, build, publish_token=token if args.publish_source else None,
         )
     args.output.mkdir(mode=0o700)
@@ -230,7 +271,7 @@ def main():
         "official_sparkle_signature": "verified", "application_commit": source,
         "saved_patch": recipe, "saved_patch_sha256": recipe_sha,
         "pin_icon_renderer_blob": renderer, "candidate_patch_sha256": hashlib.sha256(patch).hexdigest(),
-        "patch_application": "passed",
+        "patch_application": "passed", "application_method": application_method,
         "customized_commit": revision,
         "source_branch": branch if args.publish_source else None,
     }
