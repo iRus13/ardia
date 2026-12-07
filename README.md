@@ -1,25 +1,36 @@
 # Ardia for macOS · Custom Edition
 
-[![Source update checks](https://github.com/iRus13/ardia/actions/workflows/ardia-custom-check.yml/badge.svg?branch=customization-updates)](https://github.com/iRus13/ardia/actions/workflows/ardia-custom-check.yml)
-[Upstream releases](https://github.com/ardia-browser/ardia/releases) · [Custom source branches](https://github.com/iRus13/ardia/branches) · [Custom releases](https://github.com/iRus13/ardia/releases)
+[![Upstream source check](https://github.com/iRus13/ardia/actions/workflows/ardia-custom-check.yml/badge.svg?branch=customization-updates)](https://github.com/iRus13/ardia/actions/workflows/ardia-custom-check.yml)
 
-A macOS fork of [Ardia](https://github.com/ardia-browser/ardia) with a fast floating sidebar, Liquid Glass, neutral pinned-site tiles, and dark app icons. It uses Ardia's native browser engine and follows upstream Nightly builds.
+**A macOS fork of Ardia with a floating sidebar, Liquid Glass, neutral pinned-site tiles, and the Noir Flat Dock icon.**
 
-| Customization | Behavior |
+[Custom releases](https://github.com/iRus13/ardia/releases) · [Update checks](https://github.com/iRus13/ardia/actions/workflows/ardia-custom-check.yml) · [Upstream Ardia](https://github.com/ardia-browser/ardia)
+
+## Update on the MacBook or Mac mini
+
+In an enrolled copy, choose **Ardia → Check for Updates**, then follow the update prompt. Both Macs use the same signed update feed. The updater verifies the feed and the download before installing, and the update replaces the app bundle while using the existing local browser profiles.
+
+If Ardia says it is up to date, you are current on the **custom channel**. Compare [Custom releases](https://github.com/iRus13/ardia/releases) with [Upstream releases](https://github.com/ardia-browser/ardia/releases) to see whether a newer upstream version is waiting for a custom build.
+
+| What’s customized | What you get |
 | --- | --- |
-| Sidebar | Fast slide, immediate response, compact spacing, and edge reveal in fullscreen |
-| Appearance | Liquid Glass sidebar and address panel, dark icon variants, and a Noir Flat Dock icon |
-| Keyboard | Recent-tab switching with page previews and native Control–Tab handling |
-| Pinned sites | Custom symbols with a neutral backdrop that stays consistent across sites |
+| Floating sidebar | Compact spacing and edge reveal in fullscreen |
+| Liquid Glass | Translucent sidebar and address panel |
+| Pinned sites | Custom symbols and a neutral background that stays consistent across sites |
+| Tab switching | Control–Tab with recent-tab order and page previews |
+| Dock appearance | Dark icon variants and a Noir Flat fallback when the app is closed |
 
-## How updates are prepared
+## How a release gets to both Macs
 
-1. **GitHub checks upstream twice daily.** The workflow validates the official archive hash and Sparkle signature, then applies the saved patch to the native source revision from that archive.
-2. **Clean results get their own source branch.** A successful run publishes a source snapshot under `customized/` and attaches a patch and report identifying the official base commit. The snapshot omits the upstream CI workflow files. A conflict fails the check before publishing a branch.
-3. **Building and installing are separate steps.** Only a separately signed macOS build can be installed. The published source branch and workflow artifact are for inspection and building.
+1. **Check upstream.** GitHub Actions checks twice daily and on demand. It verifies the official macOS archive against its published SHA-256 and Sparkle signature, then selects the source revision recorded in that archive.
+2. **Prepare customized source.** The workflow applies the saved customization and publishes a release-specific source snapshot under `customized/` when it applies cleanly. A conflict is visible in Actions and stops publication of that candidate.
+3. **Build, test, and sign.** A macOS release build needs the trusted signing identity. Release checks cover startup, existing profiles and pins, Control–Tab, and the Noir Flat icon after quitting.
+4. **Publish.** The signed archive goes to GitHub Releases and the verified signed feed advertises it to both Macs.
 
-The MacBook and Mac mini currently use the managed **Ardia → Check for Updates** action. It checks for a new upstream release and prepares source for a compatible update. Automatic installation from GitHub is still pending production verification. The installed custom signing identity lacks the official Apple entitlement for macOS Passwords passkeys and the official Keychain groups.
+A green source check means a source snapshot is ready. Check **Releases** for an installable build. The custom signing identity lacks the upstream Apple Passwords passkey entitlement and official Keychain groups.
 
-## Source and licenses
+## Development and licenses
 
-The default branch holds the customization recipe. The generated branches pair each eligible upstream release with the customization applied. See [LICENSE](LICENSE), [Apache-2.0](LICENSE.Apache-2.0), and [NOTICE](NOTICE).
+The default branch holds the patch, source-check workflow, and signed update feed. The generated branches contain the customized application source. A Codex cloud workspace can help with source changes and CI, and the macOS release path handles signing and live app tests.
+
+[GPL-3.0](LICENSE) · [Apache-2.0](LICENSE.Apache-2.0) · [Third-party notices](NOTICE)
