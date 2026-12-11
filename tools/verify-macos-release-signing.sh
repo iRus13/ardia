@@ -47,3 +47,10 @@ if ! "$work/sign_update" --verify --ed-key-file "$work/sparkle-key" appcast.xml 
   exit 1
 fi
 echo 'Apple signing and the existing Sparkle update key both verified.'
+
+if [[ "$#" -eq 2 ]]; then
+  python3 tools/package-macos-candidate.py "$1" "$2" "$work/sign_update" "$work/sparkle-key" "$keychain" "$identity"
+elif [[ "$#" -ne 0 ]]; then
+  echo 'Provide both the compiled candidate directory and signed output directory.'
+  exit 2
+fi

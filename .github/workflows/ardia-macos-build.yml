@@ -1,4 +1,4 @@
-name: Build the customized Ardia macOS candidate
+name: Build and publish the customized Ardia macOS update
 
 on:
   workflow_dispatch:
@@ -7,6 +7,10 @@ on:
         description: Rebuild the current upstream version for validation
         type: boolean
         default: true
+      publish_release:
+        description: Publish a newer verified build to the public update feed
+        type: boolean
+        default: false
   schedule:
     - cron: "21 */4 * * *"
 
@@ -21,8 +25,10 @@ jobs:
     if: github.repository == 'iRus13/ardia' && github.ref == 'refs/heads/customization-updates'
     permissions:
       contents: read
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 150
+    outputs:
+      candidate: ${{ steps.candidate.outputs.ready }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -37,6 +43,10 @@ jobs:
             args+=(--rehearse-current)
           fi
           python3 tools/build-macos-candidate.py --output macos-candidate "${args[@]}"
+      - name: Record whether a candidate was built
+        id: candidate
+        if: hashFiles('macos-candidate/report.json') != ''
+        run: echo 'ready=true' >> "$GITHUB_OUTPUT"
       - name: Retain the unsigned candidate for verification
         if: hashFiles('macos-candidate/report.json') != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -45,3 +55,52 @@ jobs:
           path: macos-candidate/
           if-no-files-found: error
           retention-days: 3
+
+  sign:
+    needs: build
+    if: needs.build.outputs.candidate == 'true'
+    environment: ardia-macos-release
+    permissions:
+      contents: read
+    runs-on: macos-26
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ardia-macos-candidate
+          path: macos-candidate
+      - name: Sign and verify the custom app archive and appcast
+        env:
+          ARDIA_APPLE_CERTIFICATE_BASE64: ${{ secrets.ARDIA_APPLE_CERTIFICATE_BASE64 }}
+          ARDIA_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.ARDIA_APPLE_CERTIFICATE_PASSWORD }}
+          ARDIA_SPARKLE_PRIVATE_KEY: ${{ secrets.ARDIA_SPARKLE_PRIVATE_KEY }}
+        run: bash tools/verify-macos-release-signing.sh macos-candidate signed-candidate
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ardia-signed-macos-candidate
+          path: signed-candidate/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    needs: sign
+    if: vars.ARDIA_AUTOPUBLISH == 'true' && (github.event_name == 'schedule' || inputs.publish_release == true)
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: ardia-signed-macos-candidate
+          path: signed-candidate
+      - name: Publish the verified archive before advancing the signed appcast
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish-macos-candidate.py signed-candidate
