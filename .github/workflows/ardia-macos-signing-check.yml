@@ -1,0 +1,25 @@
+name: Verify Ardia macOS release signing
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'iRus13/ardia' && github.ref == 'refs/heads/customization-updates'
+    environment: ardia-macos-release
+    permissions:
+      contents: read
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Check the Apple identity and Sparkle key
+        env:
+          ARDIA_APPLE_CERTIFICATE_BASE64: ${{ secrets.ARDIA_APPLE_CERTIFICATE_BASE64 }}
+          ARDIA_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.ARDIA_APPLE_CERTIFICATE_PASSWORD }}
+          ARDIA_SPARKLE_PRIVATE_KEY: ${{ secrets.ARDIA_SPARKLE_PRIVATE_KEY }}
+        run: bash tools/verify-macos-release-signing.sh
