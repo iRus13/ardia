@@ -683,6 +683,47 @@ index d180c2324cefbc5f018d03dd634fa91bc3c76e49..ee5b9f8c454b617213c615d72583d732
          .on_drop(drag::sidebar_link_drop(c))
          .child(sidebar_body(c, window))
          .into_any_element()
+diff --git a/crates/ardia-ui/src/sidebar/peek_backdrop.rs b/crates/ardia-ui/src/sidebar/peek_backdrop.rs
+index 6ac610b5c13ae695330d5307f4a080417a4524db..6bcb58103a6496ea72cee0731b9388786616f9f6 100644
+--- a/crates/ardia-ui/src/sidebar/peek_backdrop.rs
++++ b/crates/ardia-ui/src/sidebar/peek_backdrop.rs
+@@ -115,6 +115,7 @@ pub fn floating_card(
+         keep_active,
+         painted,
+     } = card;
++    let glass_sidebar = backdrop_id == "peek-sidebar-backdrop" && look.glass;
+     shell
+         .absolute()
+         .left(px(rect.x))
+@@ -125,11 +126,23 @@ pub fn floating_card(
+         .occlude()
+         .child(crate::content::web_slot::page_hole(radius))
+         .shadow(panel_shadow(look))
+-        .child(
+-            SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
+-                .keep_active(keep_active)
+-                .painted(painted),
+-        )
++        .when(glass_sidebar, |this| {
++            this.child(
++                gpui::liquid_glass()
++                    .id("peek-sidebar-glass")
++                    .absolute()
++                    .inset_0()
++                    .corner_radius(px(radius))
++                    .style(gpui::LiquidGlassStyle::Regular),
++            )
++        })
++        .when(!glass_sidebar, |this| {
++            this.child(
++                SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
++                    .keep_active(keep_active)
++                    .painted(painted),
++            )
++        })
+         .child(body)
+         .child(panel_rim(look, radius))
+ }
 diff --git a/crates/ardia-ui/src/sidebar/pinned_grid.rs b/crates/ardia-ui/src/sidebar/pinned_grid.rs
 index 98c8bd50b0e2caef4f7ba6b5ddd3c2c456dc712c..8dc6c767fa3916ee727c16118cce967dccc0d494 100644
 --- a/crates/ardia-ui/src/sidebar/pinned_grid.rs
@@ -1198,6 +1239,74 @@ index ec07dd379ef07599706fd836ca6d4570f72ac3eb..e82a5f563a8f39e618342efa40b2f8b5
      #[test]
      fn full_screen_hides_the_lights() {
          let mut full = input(EffectiveLayout::Sidebar, 9.0);
+diff --git a/crates/ardia-ui/src/window/sidebar_peek.rs b/crates/ardia-ui/src/window/sidebar_peek.rs
+index 83282c6a93ac24ddc8e6894a311ba1b13323a98f..c5ff93f28940b11f04048cd3ecd31e6b3648c4f2 100644
+--- a/crates/ardia-ui/src/window/sidebar_peek.rs
++++ b/crates/ardia-ui/src/window/sidebar_peek.rs
+@@ -14,6 +14,7 @@ use crate::sidebar::edge_peek::{
+ };
+ use crate::window::browser_window::BrowserWindowView;
+ use crate::window::layout::ChromeLayout;
++use crate::window::motion::Curve;
+ 
+ pub(crate) struct SidebarEdge {
+     pub(crate) peek: EdgePeek,
+@@ -491,9 +492,7 @@ impl BrowserWindowView {
+                 crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
+             }
+             let reduce = self.reduce_motion(cx);
+-            let arc =
+-                self.state.effective_layout(self.window_id.as_str()) == EffectiveLayout::ArcSidebar;
+-            let (duration, curve) = crate::window::motion::peek_move(wanted, arc);
++            let (duration, curve) = sidebar_peek_motion(reduce);
+             if !reduce {
+                 window.hold_interactive_motion();
+             }
+@@ -512,12 +511,8 @@ impl BrowserWindowView {
+                     self.look.treatment.custom.is_some(),
+                 );
+             }
+-            self.peek.go(
+-                if wanted { 1.0 } else { 0.0 },
+-                if reduce { Duration::ZERO } else { duration },
+-                curve,
+-                now,
+-            );
++            self.peek
++                .go(if wanted { 1.0 } else { 0.0 }, duration, curve, now);
+             self.note_peek_turned(wanted, window, now);
+             self.host.dispatch(Action::SetSidebarPeeking {
+                 window: self.window_id.clone(),
+@@ -566,3 +561,29 @@ fn note_sidebar_peek(bounce: bool, auto_hide_tabs: bool, theme_colours: bool) {
+         ardia_telemetry::counts::count("tab_peeks_with_auto_hide_off");
+     }
+ }
++
++fn sidebar_peek_motion(reduce_motion: bool) -> (Duration, Curve) {
++    let duration = if reduce_motion {
++        Duration::ZERO
++    } else {
++        Duration::from_millis(100)
++    };
++    (duration, Curve::DockSlide)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn sidebar_peek_uses_custom_timing_and_honors_reduce_motion() {
++        assert_eq!(
++            sidebar_peek_motion(false),
++            (Duration::from_millis(100), Curve::DockSlide)
++        );
++        assert_eq!(
++            sidebar_peek_motion(true),
++            (Duration::ZERO, Curve::DockSlide)
++        );
++    }
++}
 diff --git a/scripts/build-gpui-macos.sh b/scripts/build-gpui-macos.sh
 index 92c8ce953b9ef3141eda571509e36f34d7ab2e3d..b970a457ffb1b445643f295c36e9ed9e05ec87dd 100755
 --- a/scripts/build-gpui-macos.sh

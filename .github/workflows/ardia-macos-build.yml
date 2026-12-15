@@ -1,6 +1,13 @@
 name: Build and publish the customized Ardia macOS update
 
 on:
+  push:
+    branches: [customization-updates]
+    paths:
+      - ".github/workflows/ardia-macos-build.yml"
+      - "patches/**"
+      - "tools/build-macos-candidate.py"
+      - "tools/check-release.py"
   workflow_dispatch:
     inputs:
       rehearse_current:
@@ -36,7 +43,7 @@ jobs:
       - name: Authenticate upstream, apply the patch, and compile
         env:
           ARDIA_GITHUB_TOKEN: ${{ github.token }}
-          REHEARSE_CURRENT: ${{ inputs.rehearse_current }}
+          REHEARSE_CURRENT: ${{ github.event_name == 'push' || inputs.rehearse_current }}
         run: |
           args=()
           if [[ "$REHEARSE_CURRENT" == true ]]; then
