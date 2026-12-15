@@ -31,6 +31,9 @@ NATIVE_151_PATCH_SHA = "6502e0f2d6af424dbd72efafe25e78253cf6774fdd6b5542bafbdb4a
 NATIVE_152_PATCH = ROOT / "patches/native-macos-nightly5.patch"
 NATIVE_152_BASE = "9d0bc14f571e5c8dd22257de967ff108adaa12b8"
 NATIVE_152_PATCH_SHA = "d81ffd4dc92e116c330c8737e14e4789f63f434d1d35cfe1eae5a0bd2bcef32f"
+NATIVE_157_PATCH = ROOT / "patches/native-macos-nightly157.patch"
+NATIVE_157_BASE = "5aebff850ad824418ba232077328db091833d89e"
+NATIVE_157_PATCH_SHA = "969b323bd725a06fe03d70125dec8752c9c9326298381cba1aa1e1f0f76c28bd"
 FORK = "https://github.com/iRus13/ardia.git"
 REPO = "https://github.com/ardia-browser/ardia"
 API = "https://api.github.com/repos/ardia-browser/ardia"
@@ -159,7 +162,11 @@ def apply_patch(work, commit, version, build, *, publish_token=None):
     git("checkout", "--quiet", "--detach", commit)
     renderer = git("rev-parse", "--verify", f"HEAD:{PIN_ICON_RENDERER}", capture=True).decode("ascii").strip()
     merge_base = None
-    if build >= 152:
+    if build >= 157:
+        patch, expected = NATIVE_157_PATCH, NATIVE_157_PATCH_SHA
+        if build > 157:
+            merge_base = NATIVE_157_BASE
+    elif build >= 152:
         patch, expected = NATIVE_152_PATCH, NATIVE_152_PATCH_SHA
         if build > 152:
             merge_base = NATIVE_152_BASE
@@ -202,7 +209,7 @@ def apply_patch(work, commit, version, build, *, publish_token=None):
         application_method = "three-way"
     else:
         git("apply", "--index", patch)
-    if patch in (NATIVE_151_PATCH, NATIVE_152_PATCH):
+    if patch in (NATIVE_151_PATCH, NATIVE_152_PATCH, NATIVE_157_PATCH):
         if (not NATIVE_143_PATCH.is_file() or NATIVE_143_PATCH.is_symlink()
                 or hashlib.sha256(NATIVE_143_PATCH.read_bytes()).hexdigest() != NATIVE_143_PATCH_SHA):
             raise ValueError("The shared dark icon patch has an unexpected SHA-256 or path")

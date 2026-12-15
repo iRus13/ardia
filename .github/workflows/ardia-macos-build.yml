@@ -58,7 +58,7 @@ jobs:
 
   sign:
     needs: build
-    if: needs.build.outputs.candidate == 'true'
+    if: vars.ARDIA_AUTOPUBLISH == 'true' && needs.build.outputs.candidate == 'true' && (github.event_name == 'schedule' || inputs.publish_release == true)
     environment: ardia-macos-release
     permissions:
       contents: read
