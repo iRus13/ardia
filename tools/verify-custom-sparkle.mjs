@@ -1,10 +1,11 @@
 import { createPublicKey, verify } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { lstatSync, readFileSync } from 'node:fs';
 
 const [path, archiveSignature] = process.argv.slice(2);
 const archive = archiveSignature !== undefined;
 const limit = archive ? 512 * 1024 * 1024 : 4_000_000;
-if (!path || statSync(path).size > limit) throw new Error('Invalid signed update file size');
+const file = path && lstatSync(path);
+if (!file || !file.isFile() || file.size === 0 || file.size > limit) throw new Error('Invalid signed update file');
 
 const data = readFileSync(path);
 let signature = archiveSignature;
@@ -12,8 +13,8 @@ let signed = data;
 if (!archive) {
   const marker = Buffer.from('<!-- sparkle-signatures:\n');
   const offset = data.lastIndexOf(marker);
-  const match = /^<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/]+==)\nlength: ([0-9]+)\n-->\n?$/
-    .exec(data.subarray(offset).toString('ascii'));
+  const match = /^<!-- sparkle-signatures:\nedSignature: ([A-Za-z0-9+/]{86}==)\nlength: ([0-9]+)\n-->\n?$/
+    .exec(data.subarray(offset).toString('utf8'));
   if (offset < 1 || !match || Number(match[2]) !== offset) {
     throw new Error('Invalid Sparkle feed signature block');
   }

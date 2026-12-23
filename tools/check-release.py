@@ -9,6 +9,7 @@ import plistlib
 import re
 import subprocess
 import tempfile
+import time
 from urllib.request import Request, urlopen
 import xml.etree.ElementTree as ET
 import zipfile
@@ -31,6 +32,15 @@ NATIVE_151_PATCH_SHA = "6502e0f2d6af424dbd72efafe25e78253cf6774fdd6b5542bafbdb4a
 NATIVE_152_PATCH = ROOT / "patches/native-macos-nightly5.patch"
 NATIVE_152_BASE = "9d0bc14f571e5c8dd22257de967ff108adaa12b8"
 NATIVE_152_PATCH_SHA = "d81ffd4dc92e116c330c8737e14e4789f63f434d1d35cfe1eae5a0bd2bcef32f"
+NATIVE_175_PATCH = ROOT / "patches/native-macos-nightly175.patch"
+NATIVE_175_BASE = "661f67b83886cb5c3740c2d1ede2c940f5c71d68"
+NATIVE_175_PATCH_SHA = "9f3a27767b6092ebb7d3fc07150575b123e9b49ccc1220a1333c953c0a7c7b84"
+NATIVE_169_PATCH = ROOT / "patches/native-macos-nightly169.patch"
+NATIVE_169_BASE = "40babe126aaa6ce2751a057d080ae99fdd188141"
+NATIVE_169_PATCH_SHA = "9fc744401c644f2a2aa820b902986ae27e4729d3e29c7d3e3b08db3551178434"
+NATIVE_164_PATCH = ROOT / "patches/native-macos-nightly164.patch"
+NATIVE_164_BASE = "fc7aab2e8b4941bce9fd8c241f64105211dbc71f"
+NATIVE_164_PATCH_SHA = "a0f5e2947d6a48e56826d921721aaceb08b3cc456d3d05254f28e3c8c92dfb69"
 NATIVE_157_PATCH = ROOT / "patches/native-macos-nightly157.patch"
 NATIVE_157_BASE = "5aebff850ad824418ba232077328db091833d89e"
 NATIVE_157_PATCH_SHA = "e83e04e938ae5e8c829ddc4d7cf02b05d177692861676fe4d3cc574b7423b25a"
@@ -106,6 +116,12 @@ def discover(github_token=None):
     return (version, build, url, int(length), digest, signature)
 
 
+def check_plan(build, digest):
+    if (os.environ.get("ARDIA_EXPECTED_BUILD", str(build)) != str(build)
+            or os.environ.get("ARDIA_EXPECTED_ARCHIVE", digest) != digest):
+        raise ValueError("The upstream build changed after preflight. Run a fresh check.")
+
+
 def download(url, archive, size):
     received = 0
     with request(url) as response, archive.open("xb") as output:
@@ -142,6 +158,47 @@ def app_commit(archive, version, build, size, expected_sha, signature):
     return commit
 
 
+def check_customization(git):
+    # Inspect the staged tree that will actually be built, including moved files.
+    checks = {
+        "crates/ardia-ui/src": (
+            'id("docked-sidebar-glass")', 'id("peek-sidebar-glass")',
+            "sidebar_peek_motion(reduce)", "Duration::from_millis(100)", "Curve::DockSlide",
+            "self.theme != IconTheme::Default", "Settle::Glass(IconTheme::Default) => None",
+            "colourful_tile_keeps_its_glyph_and_neutral_backdrop",
+        ),
+        "crates/ardia-app/src": (
+            'info_string("ACStaticBundleIcons").as_deref() == Some("noir-flat")',
+            "!platform::static_bundle_icons()", "if !super::changes_the_bundle()",
+        ),
+    }
+    for directory, markers in checks.items():
+        for marker in markers:
+            try:
+                git("grep", "--cached", "-q", "-F", "-e", marker, "--", directory)
+            except subprocess.CalledProcessError as error:
+                raise ValueError(f"Missing customization in {directory}: {marker}") from error
+    assets = "apps/browser/macos/Ardia-macOS/Assets.xcassets"
+    icons = git("ls-files", "--stage", "--", f"{assets}/AppIcon-*-dark.imageset/icon.png",
+                capture=True).splitlines()
+    if (len(icons) != 14 or any(not entry.startswith(b"100644 ") for entry in icons)
+            or len({entry.split()[1] for entry in icons}) != 14
+            or not any(entry.endswith(b"/AppIcon-noir-flat-dark.imageset/icon.png") for entry in icons)):
+        raise ValueError("Expected 14 distinct dark icons including Noir Flat")
+
+
+def merge_port_across_renames(git, patch, base, release):
+    git("checkout", "--quiet", "--detach", base)
+    git("apply", "--index", patch)
+    tree = git("write-tree", capture=True).decode("ascii").strip()
+    revision = git("-c", "user.name=Ardia Release Builder", "-c", "user.email=local@localhost",
+                   "commit-tree", tree, "-p", base, "-m", "Apply the approved customization",
+                   capture=True).decode("ascii").strip()
+    git("restore", "--source=HEAD", "--staged", "--worktree", "--", ".")
+    git("checkout", "--quiet", "--detach", release)
+    git("-c", "rerere.enabled=false", "cherry-pick", "--no-commit", "--strategy=ort", revision)
+
+
 def apply_patch(work, commit, version, build, *, publish_token=None):
     source = work / "source"
     source.mkdir()
@@ -151,33 +208,47 @@ def apply_patch(work, commit, version, build, *, publish_token=None):
     }
     base = ["git", "-c", "core.hooksPath=" + os.devnull, "-c", "submodule.recurse=false"]
 
-    def git(*args, capture=False, extra_env=None):
-        return subprocess.run([*base, *map(str, args)], cwd=source, env={**env, **(extra_env or {})}, timeout=300,
+    def git(*args, capture=False, extra_env=None, timeout=300):
+        return subprocess.run([*base, *map(str, args)], cwd=source, env={**env, **(extra_env or {})}, timeout=timeout,
                               check=True, stdout=subprocess.PIPE if capture else None).stdout
 
+    def fetch(revision):
+        for attempt in range(3):
+            try:
+                git("-c", "http.version=HTTP/1.1", "fetch", "--quiet", "--depth=1",
+                    "--no-tags", REPO + ".git", revision, timeout=720)
+                return
+            except subprocess.CalledProcessError:
+                if attempt == 2:
+                    raise
+                time.sleep(2 ** attempt)
+
     git("init", "-q")
-    git("fetch", "--quiet", "--depth=1", "--no-tags", REPO + ".git", commit)
+    fetch(commit)
     if git("rev-parse", "FETCH_HEAD", capture=True).decode("ascii").strip() != commit:
         raise ValueError("The checked-out source did not match the official signed revision")
     git("checkout", "--quiet", "--detach", commit)
-    renderer = git("rev-parse", "--verify", f"HEAD:{PIN_ICON_RENDERER}", capture=True).decode("ascii").strip()
+    # Only pre-143 recipes depend on the old favicon.rs filename.
+    entry = git("ls-tree", "HEAD", "--", PIN_ICON_RENDERER, capture=True)
+    renderer = entry.split()[2].decode("ascii") if entry else None
+    if build < 143 and not renderer:
+        raise ValueError("Missing legacy pin icon renderer")
     merge_base = None
-    if build >= 157:
-        patch, expected = NATIVE_157_PATCH, NATIVE_157_PATCH_SHA
-        if build > 157:
-            merge_base = NATIVE_157_BASE
-    elif build >= 152:
-        patch, expected = NATIVE_152_PATCH, NATIVE_152_PATCH_SHA
-        if build > 152:
-            merge_base = NATIVE_152_BASE
-    elif build >= 151:
-        patch, expected = NATIVE_151_PATCH, NATIVE_151_PATCH_SHA
-        if build > 151:
-            merge_base = NATIVE_151_BASE
-    elif build >= 143:
-        patch, expected = NATIVE_143_PATCH, NATIVE_143_PATCH_SHA
-        if build > 143:
-            merge_base = NATIVE_143_BASE
+    recipes = (
+        (175, NATIVE_175_PATCH, NATIVE_175_PATCH_SHA, NATIVE_175_BASE),
+        (169, NATIVE_169_PATCH, NATIVE_169_PATCH_SHA, NATIVE_169_BASE),
+        (164, NATIVE_164_PATCH, NATIVE_164_PATCH_SHA, NATIVE_164_BASE),
+        (157, NATIVE_157_PATCH, NATIVE_157_PATCH_SHA, NATIVE_157_BASE),
+        (152, NATIVE_152_PATCH, NATIVE_152_PATCH_SHA, NATIVE_152_BASE),
+        (151, NATIVE_151_PATCH, NATIVE_151_PATCH_SHA, NATIVE_151_BASE),
+        (143, NATIVE_143_PATCH, NATIVE_143_PATCH_SHA, NATIVE_143_BASE),
+    )
+    if build >= 143:
+        pinned, patch, expected, previous = next(row for row in recipes if row[0] <= build)
+        if build == pinned and commit != previous:
+            raise ValueError("The signed source revision for a reviewed build has changed")
+        if build > pinned:
+            merge_base = previous
     elif renderer == UPSTREAM_PIN_ICON_BLOB:
         patch, expected = REBASED_PATCH, REBASED_PATCH_SHA
     else:
@@ -190,11 +261,14 @@ def apply_patch(work, commit, version, build, *, publish_token=None):
     except subprocess.CalledProcessError:
         if merge_base is None:
             raise
-        git("fetch", "--quiet", "--depth=1", "--no-tags", REPO + ".git", merge_base)
+        fetch(merge_base)
         if git("rev-parse", "FETCH_HEAD", capture=True).decode("ascii").strip() != merge_base:
             raise ValueError("The patch base did not match its pinned upstream revision")
         try:
-            git("apply", "--3way", "--index", patch)
+            if build > 164:
+                merge_port_across_renames(git, patch, merge_base, commit)
+            else:
+                git("apply", "--3way", "--index", patch)
         except subprocess.CalledProcessError as error:
             conflicts = git("diff", "--name-only", "--diff-filter=U", capture=True)
             if conflicts:
@@ -205,17 +279,19 @@ def apply_patch(work, commit, version, build, *, publish_token=None):
             raise
         if git("ls-files", "--unmerged", capture=True):
             raise ValueError("The three-way customization merge still has unresolved files")
-        git("diff", "--cached", "--check")
-        application_method = "three-way"
+        application_method = "rename-aware-three-way" if build > 164 else "three-way"
     else:
         git("apply", "--index", patch)
-    if patch in (NATIVE_151_PATCH, NATIVE_152_PATCH, NATIVE_157_PATCH):
+    if build >= 151:
         if (not NATIVE_143_PATCH.is_file() or NATIVE_143_PATCH.is_symlink()
                 or hashlib.sha256(NATIVE_143_PATCH.read_bytes()).hexdigest() != NATIVE_143_PATCH_SHA):
             raise ValueError("The shared dark icon patch has an unexpected SHA-256 or path")
         artwork = "--include=apps/browser/macos/Ardia-macOS/Assets.xcassets/AppIcon-*-dark.imageset/*"
         git("apply", "--check", "--index", artwork, NATIVE_143_PATCH)
         git("apply", "--index", artwork, NATIVE_143_PATCH)
+    git("diff", "--cached", "--check")
+    if build >= 175:
+        check_customization(git)
     diff = git("diff", "--cached", "--binary", "--full-index", "--no-ext-diff",
                "--no-textconv", capture=True)
     if not diff:
@@ -271,6 +347,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="ardia-source-check-") as temp:
         work = Path(temp)
         version, build, url, size, digest, signature = discover(token)
+        check_plan(build, digest)
         archive = args.official_archive or work / "official.zip"
         if args.official_archive is None:
             download(url, archive, size)

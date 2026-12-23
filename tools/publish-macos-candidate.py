@@ -8,6 +8,9 @@ import os
 from pathlib import Path
 import runpy
 import sys
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 
 
@@ -73,26 +76,68 @@ def archive_matches(release, archive, expected_url, checksum):
     return True
 
 
-def publish(folder, token, commit):
-    feed = folder / "appcast.xml"
-    version, build, url, length, signature = PACKAGER["read_channel"](feed)
-    archive = folder / f"Ardia-{version}-custom.zip"
-    if archive.is_symlink() or archive.stat().st_size != length:
-        raise ValueError("The archive does not match its signed feed")
-    PACKAGER["verify_custom"](archive, signature)
+def archive_digest(archive):
     with archive.open("rb") as data:
         digest = hashlib.sha256()
         for chunk in iter(lambda: data.read(1024 * 1024), b""):
             digest.update(chunk)
-    checksum = digest.hexdigest()
+    return digest.hexdigest()
+
+
+def require_current_revision(token, commit):
+    head = request("GET", f"{REPO}/git/ref/heads/{BRANCH}", token)
+    if head["object"]["sha"] != commit:
+        raise ValueError("The customization branch advanced. Run the latest workflow before publishing.")
+
+
+def verify_public_archive(tag_path, archive, url, length, checksum, signature):
+    # A newly published asset can take a few seconds to reach the public download service.
+    # No workflow token is sent to the download URL. Never retry a verification mismatch.
+    for delay in (0, 3, 10, 30):
+        time.sleep(delay)
+        try:
+            public = request("GET", tag_path)
+            if public["draft"] or not archive_matches(public, archive, url, checksum):
+                continue
+            with tempfile.TemporaryDirectory(prefix="ardia-public-") as folder:
+                downloaded = Path(folder) / archive.name
+                PACKAGER["CHECK"]["download"](url, downloaded, length)
+                if downloaded.stat().st_size != length or archive_digest(downloaded) != checksum:
+                    raise ValueError("The public download differs from the verified archive")
+                PACKAGER["verify_custom"](downloaded, signature)
+                return
+        except (GitHubError, HTTPError) as error:
+            status = error.status if isinstance(error, GitHubError) else error.code
+            if status not in (404, 429, 500, 502, 503, 504):
+                raise
+        except (URLError, TimeoutError, ConnectionError):
+            continue
+    raise ValueError("Unable to verify the public download. The update feed was left unchanged.")
+
+
+def publish(folder, token, commit):
+    feed = folder / "appcast.xml"
+    version, build, url, length, signature = PACKAGER["read_channel"](feed)
+    archive = folder / f"Ardia-{version}-custom.zip"
+    if archive.is_symlink() or not archive.is_file() or archive.stat().st_size != length:
+        raise ValueError("The archive does not match its signed feed")
+    PACKAGER["verify_custom"](archive, signature)
+    checksum = archive_digest(archive)
     live = folder / "current-appcast.xml"
     original_sha, current = read_live_feed(live, token)
-    if current >= build:
+    if current > build:
         print(f"Build {current} is already published. No changes.")
         return
 
     tag = f"custom-v{version}"
     tag_path = f"{RELEASES}/tags/{tag}"
+    if current == build:
+        if live.read_bytes() != feed.read_bytes():
+            raise ValueError("A different signed feed already uses this build number")
+        verify_public_archive(tag_path, archive, url, length, checksum, signature)
+        print(f"Build {build} is already published and verified.")
+        return
+    require_current_revision(token, commit)
     prerelease = "-nightly." in version
     marker = f"Verified Ardia custom macOS build {build}."
     try:
@@ -120,16 +165,16 @@ def publish(folder, token, commit):
         draft = request("GET", release_path, token)
         if not archive_matches(draft, archive, url, checksum):
             raise ValueError("GitHub did not confirm the uploaded archive")
+        require_current_revision(token, commit)
         request("PATCH", release_path, token, {"draft": False, "make_latest": "false"})
-    public = request("GET", tag_path)
-    if public["draft"] or not archive_matches(public, archive, url, checksum):
-        raise ValueError("The update archive is not publicly available")
+    verify_public_archive(tag_path, archive, url, length, checksum, signature)
 
     current_sha, current = read_live_feed(live, token)
-    if current >= build:
+    if current > build or (current == build and live.read_bytes() == feed.read_bytes()):
         return
     if current_sha != original_sha:
         raise ValueError("The live feed changed while publishing. Keeping the newer feed.")
+    require_current_revision(token, commit)
     request("PUT", FEED, token, {
         "branch": BRANCH, "sha": current_sha, "message": f"Publish signed macOS Ardia build {build}",
         "content": base64.b64encode(feed.read_bytes()).decode("ascii"),

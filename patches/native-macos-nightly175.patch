@@ -1,0 +1,938 @@
+diff --git a/crates/ardia-app/src/app_icon_choice/macos.rs b/crates/ardia-app/src/app_icon_choice/macos.rs
+index 6061e48d034840589dc114e1779146874add8cff..3f40e95aa2bfbfdaff9b1acde5de1ee425eda9a0 100644
+--- a/crates/ardia-app/src/app_icon_choice/macos.rs
++++ b/crates/ardia-app/src/app_icon_choice/macos.rs
+@@ -69,6 +69,10 @@ fn main_bundle() -> Option<Retained<AnyObject>> {
+     unsafe { msg_send![class!(NSBundle), mainBundle] }
+ }
+ 
++pub fn static_bundle_icons() -> bool {
++    info_string("ACStaticBundleIcons").as_deref() == Some("noir-flat")
++}
++
+ fn info_string(key: &str) -> Option<String> {
+     let bundle = main_bundle()?;
+     let key = NSString::from_str(key);
+@@ -92,6 +96,18 @@ pub fn icon_theme() -> Option<String> {
+     value.map(|value| value.to_string())
+ }
+ 
++pub fn dark_icons() -> bool {
++    let system_dark = defaults()
++        .and_then(|defaults| {
++            let key = NSString::from_str("AppleInterfaceStyle");
++            let value: Option<Retained<NSString>> =
++                unsafe { msg_send![&*defaults, stringForKey: &*key] };
++            value.map(|value| value.to_string() == "Dark")
++        })
++        .unwrap_or(false);
++    super::uses_dark_artwork(icon_theme().as_deref(), system_dark)
++}
++
+ fn bundle_path() -> Option<PathBuf> {
+     let bundle = main_bundle()?;
+     let path: Option<Retained<NSString>> = unsafe { msg_send![&*bundle, bundlePath] };
+@@ -111,7 +127,9 @@ fn dock_image(pixels: &CGImage) -> Retained<NSImage> {
+ }
+ 
+ fn artwork(id: &str) -> Option<&'static [u8]> {
+-    VARIANTS.iter().find(|variant| variant.id == id)?.artwork
++    let (base, dark) = id.strip_suffix("-dark").map_or((id, false), |base| (base, true));
++    let variant = VARIANTS.iter().find(|variant| variant.id == base)?;
++    if dark { Some(variant.dark_artwork) } else { variant.artwork }
+ }
+ 
+ fn image_of(id: &str) -> Option<Retained<NSImage>> {
+@@ -315,6 +333,11 @@ pub fn watch_icon_style() {
+         if let Some(distributed) = distributed {
+             observe_appearance(&distributed, &watcher);
+         }
++
++        let key = NSString::from_str("AppleInterfaceStyle");
++        let _: () = unsafe {
++            msg_send![&*defaults, addObserver: &*watcher, forKeyPath: &*key, options: 0usize, context: std::ptr::null_mut::<c_void>()]
++        };
+         std::mem::forget(watcher);
+     }
+ }
+@@ -328,6 +351,14 @@ pub fn note_launch() {
+ 
+ static DOCK_DRAWS: DockDraws = DockDraws::new();
+ 
++fn disk_id(id: &str) -> String {
++    if dark_icons() && !super::restyles_icons(icon_theme().as_deref()) {
++        format!("{id}-dark")
++    } else {
++        id.to_owned()
++    }
++}
++
+ pub fn show(id: &str) {
+     let draw = DOCK_DRAWS.begin();
+     LAUNCH_ICON.note_shown(id);
+@@ -340,7 +371,7 @@ pub fn show(id: &str) {
+             }
+         }
+         _ => {
+-            let bytes = artwork(id);
++            let bytes = artwork(&disk_id(id));
+             draw_dock(draw, DefaultDock::Reset, move || dock_pixels(bytes?));
+         }
+     }
+@@ -440,7 +471,7 @@ pub fn announce(id: &str) {
+ }
+ 
+ pub fn on_bundle(shown: &str) -> Option<&'static str> {
+-    writer().map(|writer| writer.state_now(shown))
++    writer().map(|writer| writer.state_now(&disk_id(shown)))
+ }
+ 
+ pub fn note() -> Option<&'static str> {
+diff --git a/crates/ardia-app/src/app_icon_choice/mod.rs b/crates/ardia-app/src/app_icon_choice/mod.rs
+index 32e361994d87eb8a57bb8cf2228bca4515f54c73..9c1bbb29ee2b2f94f67a3f4b3cf7a3f9973fe224 100644
+--- a/crates/ardia-app/src/app_icon_choice/mod.rs
++++ b/crates/ardia-app/src/app_icon_choice/mod.rs
+@@ -17,6 +17,7 @@ pub struct Variant {
+     pub name: &'static str,
+     pub flat: bool,
+     pub artwork: Option<&'static [u8]>,
++    pub dark_artwork: &'static [u8],
+ }
+ 
+ macro_rules! art {
+@@ -28,93 +29,126 @@ macro_rules! art {
+ pub const DEFAULT_ARTWORK: &[u8] =
+     include_bytes!("../../resources/AppIcon.appiconset/icon_128x128_2x.png");
+ 
++macro_rules! dark_art {
++    ($name:literal) => {
++        include_bytes!(concat!(
++            env!("CARGO_MANIFEST_DIR"),
++            "/../../apps/browser/macos/Ardia-macOS/Assets.xcassets/AppIcon-",
++            $name,
++            "-dark.imageset/icon.png"
++        )) as &'static [u8]
++    };
++}
++
+ pub static VARIANTS: [Variant; 14] = [
+     Variant {
+         id: "default",
+         name: "Default",
+         flat: false,
+         artwork: None,
++        dark_artwork: dark_art!("default"),
+     },
+     Variant {
+         id: "midnight",
+         name: "Midnight",
+         flat: false,
+         artwork: art!("midnight"),
++        dark_artwork: dark_art!("midnight"),
+     },
+     Variant {
+         id: "daylight",
+         name: "Daylight",
+         flat: false,
+         artwork: art!("daylight"),
++        dark_artwork: dark_art!("daylight"),
+     },
+     Variant {
+         id: "plum",
+         name: "Plum",
+         flat: false,
+         artwork: art!("plum"),
++        dark_artwork: dark_art!("plum"),
+     },
+     Variant {
+         id: "ocean",
+         name: "Ocean",
+         flat: false,
+         artwork: art!("ocean"),
++        dark_artwork: dark_art!("ocean"),
+     },
+     Variant {
+         id: "mono",
+         name: "Mono",
+         flat: false,
+         artwork: art!("mono"),
++        dark_artwork: dark_art!("mono"),
+     },
+     Variant {
+         id: "noir",
+         name: "Noir",
+         flat: false,
+         artwork: art!("noir"),
++        dark_artwork: dark_art!("noir"),
+     },
+     Variant {
+         id: "default-flat",
+         name: "Default",
+         flat: true,
+         artwork: art!("default-flat"),
++        dark_artwork: dark_art!("default-flat"),
+     },
+     Variant {
+         id: "midnight-flat",
+         name: "Midnight",
+         flat: true,
+         artwork: art!("midnight-flat"),
++        dark_artwork: dark_art!("midnight-flat"),
+     },
+     Variant {
+         id: "daylight-flat",
+         name: "Daylight",
+         flat: true,
+         artwork: art!("daylight-flat"),
++        dark_artwork: dark_art!("daylight-flat"),
+     },
+     Variant {
+         id: "plum-flat",
+         name: "Plum",
+         flat: true,
+         artwork: art!("plum-flat"),
++        dark_artwork: dark_art!("plum-flat"),
+     },
+     Variant {
+         id: "ocean-flat",
+         name: "Ocean",
+         flat: true,
+         artwork: art!("ocean-flat"),
++        dark_artwork: dark_art!("ocean-flat"),
+     },
+     Variant {
+         id: "mono-flat",
+         name: "Mono",
+         flat: true,
+         artwork: art!("mono-flat"),
++        dark_artwork: dark_art!("mono-flat"),
+     },
+     Variant {
+         id: "noir-flat",
+         name: "Noir",
+         flat: true,
+         artwork: art!("noir-flat"),
++        dark_artwork: dark_art!("noir-flat"),
+     },
+ ];
+ 
++pub fn uses_dark_artwork(theme: Option<&str>, system_dark: bool) -> bool {
++    match theme {
++        Some("RegularDark") => true,
++        Some("RegularLight") => false,
++        _ => system_dark,
++    }
++}
++
+ pub(crate) fn choices(ready: impl FnOnce() + Send + 'static) -> Vec<ardia_ui::AppIconChoice> {
+     PREVIEWS.choices(Box::new(ready))
+ }
+@@ -125,12 +159,13 @@ pub fn checked(saved: Option<&str>) -> &'static str {
+         .map_or("default", |variant| variant.id)
+ }
+ 
+-type PreviewKey = (&'static str, u64);
++type PreviewStyle = (u64, bool);
++type PreviewKey = (&'static str, PreviewStyle);
+ type Ready = Box<dyn FnOnce() + Send>;
+-type Render = fn(&Variant, u64) -> Arc<gpui::Image>;
++type Render = fn(&Variant, PreviewStyle) -> Arc<gpui::Image>;
+ 
+ struct PreviewQueue {
+-    wanted: Vec<(&'static Variant, u64)>,
++    wanted: Vec<(&'static Variant, PreviewStyle)>,
+     ready: Vec<Ready>,
+     running: bool,
+ }
+@@ -146,13 +181,11 @@ struct Previews {
+     render: Render,
+ }
+ 
+-static PREVIEWS: Previews = Previews::new(render_preview);
++static PREVIEWS: Previews = Previews::new(render_styled_preview);
+ 
+ fn key_of(variant: &'static Variant) -> PreviewKey {
+-    (
+-        variant.id,
+-        variant.artwork.map_or_else(active_theme_bits, |_| 0),
+-    )
++    let bits = variant.artwork.map_or_else(active_theme_bits, |_| 0);
++    (variant.id, (bits, bits == 0 && platform::dark_icons()))
+ }
+ 
+ impl Previews {
+@@ -221,7 +254,7 @@ impl Previews {
+         }
+     }
+ 
+-    fn warm(&'static self, wanted: Vec<(&'static Variant, u64)>, ready: Option<Ready>) {
++    fn warm(&'static self, wanted: Vec<(&'static Variant, PreviewStyle)>, ready: Option<Ready>) {
+         let Ok(mut queue) = self.queue.lock() else {
+             return;
+         };
+@@ -316,8 +349,17 @@ pub fn taskbar_ico(id: &str) -> Option<Vec<u8>> {
+ }
+ 
+ pub(crate) fn render_preview(variant: &Variant, theme_bits: u64) -> Arc<gpui::Image> {
++    render_styled_preview(variant, (theme_bits, theme_bits == 0 && platform::dark_icons()))
++}
++
++fn render_styled_preview(variant: &Variant, (theme_bits, dark): PreviewStyle) -> Arc<gpui::Image> {
+     let side = PREVIEW_PIXELS as u32;
+-    let bytes = match variant.artwork {
++    let artwork = if dark {
++        Some(variant.dark_artwork)
++    } else {
++        variant.artwork
++    };
++    let bytes = match artwork {
+         Some(bytes) => downscale_png(bytes, side).unwrap_or_else(|| bytes.to_vec()),
+         None => theme_preview_png(theme_bits, side)
+             .or_else(platform::bundle_icon_png)
+@@ -445,7 +487,8 @@ pub fn note_instance(scratch: bool) {
+ }
+ 
+ fn changes_the_bundle() -> bool {
+-    crate::bundle_icon::bundle_changes_allowed(SCRATCH_INSTANCE.load(Ordering::Relaxed))
++    !platform::static_bundle_icons()
++        && crate::bundle_icon::bundle_changes_allowed(SCRATCH_INSTANCE.load(Ordering::Relaxed))
+ }
+ 
+ pub fn restore() {
+diff --git a/crates/ardia-app/src/app_icon_choice/platform.rs b/crates/ardia-app/src/app_icon_choice/platform.rs
+index 747058a215e88873b80a80cffac71a55c3177509..4d28d67ce97d1f31ae289254406cbe22faa32b55 100644
+--- a/crates/ardia-app/src/app_icon_choice/platform.rs
++++ b/crates/ardia-app/src/app_icon_choice/platform.rs
+@@ -135,6 +135,14 @@ pub fn loaded_by(deadline: std::time::Instant) -> bool {
+     *finished
+ }
+ 
++pub fn static_bundle_icons() -> bool {
++    false
++}
++
++pub fn dark_icons() -> bool {
++    false
++}
++
+ pub fn saved() -> Option<String> {
+     STORE.with(|store| store.id.clone())
+ }
+diff --git a/crates/ardia-app/src/app_icon_choice/tests.rs b/crates/ardia-app/src/app_icon_choice/tests.rs
+index c4203cc6837cb584b8c14daabf4404ed0ec1b4cb..596b5a01e52ecfc08e014c95ffc9cd881f5a9276 100644
+--- a/crates/ardia-app/src/app_icon_choice/tests.rs
++++ b/crates/ardia-app/src/app_icon_choice/tests.rs
+@@ -1,5 +1,19 @@
+ use super::*;
+ 
++#[test]
++fn dark_artwork_follows_icon_style_and_exists_for_every_variant() {
++    assert!(uses_dark_artwork(Some("RegularDark"), false));
++    assert!(!uses_dark_artwork(Some("RegularLight"), true));
++    assert!(uses_dark_artwork(None, true));
++    assert!(!uses_dark_artwork(None, false));
++    for variant in &VARIANTS {
++        assert!(variant.dark_artwork.starts_with(b"\x89PNG\r\n\x1a\n"));
++        if let Some(light) = variant.artwork {
++            assert_ne!(variant.dark_artwork, light, "{}", variant.id);
++        }
++    }
++}
++
+ #[test]
+ fn variants_match_the_old_list_and_unknown_ids_fall_back() {
+     let ids: Vec<&str> = VARIANTS.iter().map(|variant| variant.id).collect();
+@@ -156,7 +170,7 @@ type RenderLog = Vec<(&'static str, std::thread::ThreadId)>;
+ static RENDERED_ON: crate::control_scope::PerScope<RenderLog> =
+     crate::control_scope::PerScope::new();
+ 
+-fn tiny_preview(variant: &Variant, _: u64) -> Arc<gpui::Image> {
++fn tiny_preview(variant: &Variant, _: PreviewStyle) -> Arc<gpui::Image> {
+     RENDERED_ON.with(|log| log.push((variant.id, std::thread::current().id())));
+     Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1]))
+ }
+@@ -185,7 +199,7 @@ fn a_cold_picker_renders_placeholders_and_every_preview_arrives_from_a_worker()
+     assert!(rendered.iter().all(|(_, thread)| *thread != caller));
+ }
+ 
+-fn restyled_mid_render(variant: &Variant, bits: u64) -> Arc<gpui::Image> {
++fn restyled_mid_render(variant: &Variant, bits: PreviewStyle) -> Arc<gpui::Image> {
+     if variant.artwork.is_none() {
+         RESTYLED.clear_default();
+     }
+@@ -197,12 +211,12 @@ static RESTYLED: Previews = Previews::new(restyled_mid_render);
+ #[test]
+ fn a_default_preview_rendered_before_a_restyle_is_dropped() {
+     let (ready, arrived) = ready_signal();
+-    RESTYLED.warm(vec![(&VARIANTS[0], 0), (&VARIANTS[1], 0)], Some(ready));
++    RESTYLED.warm(vec![(&VARIANTS[0], (0, false)), (&VARIANTS[1], (0, false))], Some(ready));
+     arrived
+         .recv_timeout(std::time::Duration::from_secs(10))
+         .expect("the worker finishes");
+-    assert!(RESTYLED.cached(("default", 0)).is_none());
+-    assert!(RESTYLED.cached((VARIANTS[1].id, 0)).is_some());
++    assert!(RESTYLED.cached(("default", (0, false))).is_none());
++    assert!(RESTYLED.cached((VARIANTS[1].id, (0, false))).is_some());
+ }
+ 
+ #[test]
+@@ -211,10 +225,10 @@ fn a_default_preview_cannot_land_after_a_restyle_that_raced_its_store() {
+     let epoch = RACED.default_epoch().expect("epoch");
+     RACED.clear_default();
+     let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![2]));
+-    assert!(!RACED.store(("default", 0), epoch, Arc::clone(&image)));
+-    assert!(RACED.cached(("default", 0)).is_none());
+-    assert!(RACED.store((VARIANTS[1].id, 0), epoch, image));
++    assert!(!RACED.store(("default", (0, false)), epoch, Arc::clone(&image)));
++    assert!(RACED.cached(("default", (0, false))).is_none());
++    assert!(RACED.store((VARIANTS[1].id, (0, false)), epoch, image));
+     let fresh = RACED.default_epoch().expect("epoch");
+     let image = Arc::new(gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![3]));
+-    assert!(RACED.store(("default", 0), fresh, image));
++    assert!(RACED.store(("default", (0, false)), fresh, image));
+ }
+diff --git a/crates/ardia-theme/src/layout.rs b/crates/ardia-theme/src/layout.rs
+index b6682226a55a596ddda4623f9bd0be6116bace6b..7c1485f10946cee106c66ed44be0387f7c0a2fcf 100644
+--- a/crates/ardia-theme/src/layout.rs
++++ b/crates/ardia-theme/src/layout.rs
+@@ -6,7 +6,7 @@ pub const PAGE_FRAME_MIN: u8 = 0;
+ pub const PAGE_FRAME_MAX: u8 = 12;
+ pub const PAGE_FRAME_DEFAULT: u8 = 9;
+ pub const SPLIT_MIN_GAP: f32 = 2.0;
+-pub const MIN_PEEK_GAP: f32 = 1.0;
++pub const MIN_PEEK_GAP: f32 = 4.0;
+ pub const PEEK_EDGE_STRIP: f32 = 3.0;
+ pub const TAB_DRAG_EDGE_STRIP: f32 = 8.0;
+ pub const PEEK_HOLD_SLACK: f32 = 40.0;
+@@ -763,7 +763,7 @@ mod tests {
+         let zero = PageFrame::default_window(0.0);
+         assert_eq!(
+             (zero.peek.left, zero.peek.top, zero.peek.bottom),
+-            (1.0, 1.0, 1.0)
++            (4.0, 4.0, 4.0)
+         );
+         assert_eq!(zero.split_gap, 2.0);
+         let wide = PageFrame::default_window(12.0);
+diff --git a/crates/ardia-ui/src/primitives/controls/surfaces.rs b/crates/ardia-ui/src/primitives/controls/surfaces.rs
+index 1cc9f5ab0bda485b7398decd74dd27bf64112466..7283fe0af30ca182e1c1886f5c04741e69ae1699 100644
+--- a/crates/ardia-ui/src/primitives/controls/surfaces.rs
++++ b/crates/ardia-ui/src/primitives/controls/surfaces.rs
+@@ -175,7 +175,7 @@ fn glass_backing(
+             })
+         }
+         PanelGlass::Underlay => {
+-            crate::primitives::glass::panel_underlay(shell, radius, p.glass_panel_tint.into())
++            crate::primitives::glass::panel_underlay(shell, radius, None)
+         }
+     }
+ }
+diff --git a/crates/ardia-ui/src/primitives/glass.rs b/crates/ardia-ui/src/primitives/glass.rs
+index 6da6285ce6e2823110ffa48f1d40b84d1ef9e2b4..93d97739b0822582c4aa522a2bf3c4085175ca0a 100644
+--- a/crates/ardia-ui/src/primitives/glass.rs
++++ b/crates/ardia-ui/src/primitives/glass.rs
+@@ -159,7 +159,7 @@ pub fn liquid_glass_shell(corner: f32, tint: gpui::Hsla) -> Div {
+ }
+ 
+ fn panel_layer(corner: f32, tint: Rgba) -> Div {
+-    panel_underlay(div().rounded(px(corner)), corner, tint)
++    panel_underlay(div().rounded(px(corner)), corner, Some(tint))
+ }
+ 
+ pub(super) fn panel_shadow<E: Styled>(element: E) -> E {
+@@ -168,7 +168,7 @@ pub(super) fn panel_shadow<E: Styled>(element: E) -> E {
+         .shadow_outside_only()
+ }
+ 
+-pub(super) fn panel_underlay<E: Styled + ParentElement>(element: E, corner: f32, tint: Rgba) -> E {
++pub(super) fn panel_underlay<E: Styled + ParentElement>(element: E, corner: f32, tint: Option<Rgba>) -> E {
+     panel_shadow(element).child(
+         liquid_glass()
+             .id(PANEL_GLASS_ID)
+@@ -176,7 +176,7 @@ pub(super) fn panel_underlay<E: Styled + ParentElement>(element: E, corner: f32,
+             .inset_0()
+             .rounded(px(corner))
+             .style(LiquidGlassStyle::Regular)
+-            .tint(tint),
++            .when_some(tint, |glass, tint| glass.tint(tint)),
+     )
+ }
+ 
+diff --git a/crates/ardia-ui/src/sidebar/edge_peek.rs b/crates/ardia-ui/src/sidebar/edge_peek.rs
+index e850bf271c912a47dfabaa9265b6787b264f0725..179d8fc9f0a42b2eb2d9388716c96a2dab3e604c 100644
+--- a/crates/ardia-ui/src/sidebar/edge_peek.rs
++++ b/crates/ardia-ui/src/sidebar/edge_peek.rs
+@@ -107,12 +107,8 @@ pub fn edge_event_reveals(
+     holding || at_reveal_edge(x, trailing, window_width, band)
+ }
+ 
+-pub fn close_delay(at_once: bool) -> Duration {
+-    if at_once {
+-        Duration::ZERO
+-    } else {
+-        PEEK_CLOSE_DEBOUNCE
+-    }
++pub fn close_delay(_crossed: bool) -> Duration {
++    Duration::ZERO
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq)]
+@@ -666,32 +662,16 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn a_drawn_peek_closes_at_once_and_one_still_opening_waits() {
+-        let now = Instant::now();
+-        let mut edge = EdgePeek::default();
+-        assert!(edge.strip(true, true, true, now).opened);
+-        let left = edge.strip(false, true, true, now);
+-        assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DEBOUNCE));
+-        edge.strip(true, true, true, now);
+-        edge.note_drawn(false);
+-        let left = edge.strip(false, true, true, now);
+-        assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DEBOUNCE));
+-        edge.strip(true, true, true, now);
+-        edge.note_drawn(true);
+-        let left = edge.strip(false, true, true, now);
+-        assert_eq!(left.hide_at, Some(now));
+-        assert!(edge.due(now, false));
+-        assert!(edge.strip(true, true, true, now).opened);
+-        let left = edge.strip(false, true, true, now);
+-        assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DEBOUNCE));
++    fn the_sidebar_closes_without_a_delay() {
++        assert_eq!(close_delay(false), Duration::ZERO);
++        assert_eq!(close_delay(true), Duration::ZERO);
+         let now = Instant::now();
+         let mut gate = PeekGate::default();
+         assert!(gate.show(true, true));
+         let at = gate.hide(now, false).expect("timer");
+-        assert_eq!(at - now, Duration::from_millis(200));
+-        assert!(!gate.due(now + Duration::from_millis(199), false));
++        assert_eq!(at, now);
+         assert!(gate.is_out());
+-        assert!(gate.due(now + Duration::from_millis(200), false));
++        assert!(gate.due(now, false));
+         assert!(!gate.is_out());
+         assert!(gate.show(true, true));
+         assert_eq!(gate.hide(now, true), Some(now));
+@@ -935,7 +915,7 @@ mod tests {
+                 now,
+             )
+             .expect("seen");
+-        assert_eq!(left.hide_at, Some(now + PEEK_CLOSE_DEBOUNCE));
++        assert_eq!(left.hide_at, Some(now));
+     }
+ 
+     #[test]
+diff --git a/crates/ardia-ui/src/sidebar/mod.rs b/crates/ardia-ui/src/sidebar/mod.rs
+index 57d5bf9bd3bfbc314018db97ec9a2bdf637d5f79..982e9d6d04518f94614904f65f351d7aeb2e0ea2 100644
+--- a/crates/ardia-ui/src/sidebar/mod.rs
++++ b/crates/ardia-ui/src/sidebar/mod.rs
+@@ -2125,6 +2125,16 @@ pub fn docked_sidebar(c: &Chrome, window: &Window, rect: Rect) -> AnyElement {
+     div()
+         .debug_selector(|| "sidebar".into())
+         .place_at(rect)
++        .when(c.look.glass, |this| {
++            this.child(
++                gpui::liquid_glass()
++                    .id("docked-sidebar-glass")
++                    .absolute()
++                    .inset_0()
++                    .corner_radius(px(0.0))
++                    .style(gpui::LiquidGlassStyle::Regular),
++            )
++        })
+         .on_drop(drag::sidebar_link_drop(c))
+         .on_drop(drag::sidebar_file_drop(c))
+         .child(sidebar_body(c, window))
+diff --git a/crates/ardia-ui/src/sidebar/peek_backdrop.rs b/crates/ardia-ui/src/sidebar/peek_backdrop.rs
+index 56041ca1fc184631df806d428b43bc8073aeb51d..39f453582bdca818dcb87f1f1fe4709d11044134 100644
+--- a/crates/ardia-ui/src/sidebar/peek_backdrop.rs
++++ b/crates/ardia-ui/src/sidebar/peek_backdrop.rs
+@@ -185,6 +185,7 @@ pub fn floating_card(
+     } = card;
+     let elevation = elevation.clamp(0.0, 1.0);
+     let radius = radius * elevation;
++    let glass_sidebar = backdrop_id == "peek-sidebar-backdrop" && look.glass;
+     shell
+         .place_at(rect)
+         .rounded(px(radius))
+@@ -192,15 +193,28 @@ pub fn floating_card(
+         .child(crate::content::web_slot::page_hole(radius))
+         .shadow(raised_shadow(look, elevation))
+         .shadow_outside_only()
+-        .child(
+-            div().absolute().inset_0().opacity(elevation).child(
+-                SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
+-                    .circular_corners()
+-                    .sidebar_tint(look.glass)
+-                    .keep_active(keep_active)
+-                    .painted(painted),
+-            ),
+-        )
++        .when(glass_sidebar, |this| {
++            this.child(
++                gpui::liquid_glass()
++                    .id("peek-sidebar-glass")
++                    .absolute()
++                    .inset_0()
++                    .corner_radius(px(radius))
++                    .style(gpui::LiquidGlassStyle::Regular),
++            )
++        })
++        .when(!glass_sidebar, |this| {
++            this.child(
++                div().absolute().inset_0().opacity(elevation).child(
++                    SidebarBackdrop::new(backdrop_id, look, window, rect, radius)
++                        .circular_corners()
++
++                        .sidebar_tint(look.glass)
++                        .keep_active(keep_active)
++                        .painted(painted),
++                ),
++            )
++        })
+         .child(body)
+         .child(raised_rim(look, radius, elevation))
+ }
+diff --git a/crates/ardia-ui/src/sidebar/pinned_grid.rs b/crates/ardia-ui/src/sidebar/pinned_grid.rs
+index d729581b2a13ab830bc5406ed67d37590cce85a6..711445c1d1c4c844fd864ef4f3521ffdb362e471 100644
+--- a/crates/ardia-ui/src/sidebar/pinned_grid.rs
++++ b/crates/ardia-ui/src/sidebar/pinned_grid.rs
+@@ -98,11 +98,9 @@ pub fn selected_tile_look(theme: IconTheme, look: &Look) -> TileLook {
+     look
+ }
+ 
+-pub(crate) fn icon_theme(c: &Chrome, tab: &Tab) -> IconTheme {
+-    c.host
+-        .icon_theme_for(tab.id.clone())
+-        .or(tab.live.icon_theme)
+-        .unwrap_or(IconTheme::Default)
++pub(crate) fn icon_theme(_c: &Chrome, _tab: &Tab) -> IconTheme {
++    // Pin backgrounds stay neutral. The glyph still uses the tab's own favicon.
++    IconTheme::Default
+ }
+ 
+ pub const MIN_TILE: f32 = 50.0;
+@@ -240,7 +238,7 @@ pub(crate) fn top_app_look(
+ }
+ 
+ pub const GLASS_RING: f32 = 2.0;
+-pub const SOFT_LIGHT_RING_ALPHA: f32 = opacity::TINT_HOVER;
++pub const SOFT_LIGHT_RING_ALPHA: f32 = 0.3;
+ pub const PEEK_MARK_ICON: f32 = 16.0;
+ 
+ pub fn glass_selection(look: TileLook) -> TileLook {
+@@ -614,7 +612,7 @@ impl TileState {
+             }
+         } else if let Some(face) = self.selection {
+             let radius = ardia_theme::tokens::radius::pinned();
+-            let hue = (look.glass && mode != SelectedTopApp::Outline)
++            let hue = (look.glass && mode != SelectedTopApp::Outline && self.theme != IconTheme::Default)
+                 .then(|| glass_hue(self.theme, width, radius, p.dark));
+             PinnedLayers::Selection(tile_transition::settled(
+                 face,
+diff --git a/crates/ardia-ui/src/sidebar/pinned_split.rs b/crates/ardia-ui/src/sidebar/pinned_split.rs
+index 1578294e479859a1eec9edad149810a6974fffdd..b8151e9dfbb2daababe3f386cc8009e84b3943e5 100644
+--- a/crates/ardia-ui/src/sidebar/pinned_split.rs
++++ b/crates/ardia-ui/src/sidebar/pinned_split.rs
+@@ -14,7 +14,7 @@ use crate::primitives::glass_states::GLASS_CONTROL_GROUP;
+ use crate::primitives::tokens::shadow;
+ use crate::scale::px;
+ use crate::sidebar::pinned_grid::{
+-    glass_ring, glass_selection, selected_tile_look, sized_glass_hue, top_app_look,
++    glass_ring, glass_selection, selected_tile_look, top_app_look,
+ };
+ use crate::sidebar::row_look;
+ use crate::window::chrome::Chrome;
+@@ -173,10 +173,7 @@ pub fn split_frame(
+             } else {
+                 Vec::new()
+             };
+-            this.when(glass && setting != SelectedTopApp::Outline, |this| {
+-                this.child(sized_glass_hue(theme, width, height, radius, p.dark))
+-            })
+-            .child(
++            this.child(
+                 backing()
+                     .debug_selector(|| "tile-split-lit".into())
+                     .shadow(glow)
+diff --git a/crates/ardia-ui/src/sidebar/tab_strip.rs b/crates/ardia-ui/src/sidebar/tab_strip.rs
+index 2d7d1f453f954366506f07691440b087620e73cb..b331c0f846148dfc69f8e26904eb9d5d509b0b5d 100644
+--- a/crates/ardia-ui/src/sidebar/tab_strip.rs
++++ b/crates/ardia-ui/src/sidebar/tab_strip.rs
+@@ -2411,7 +2411,7 @@ fn strip_glass_ring(c: &Chrome, tab: &Tab, outline: bool) -> Vec<AnyElement> {
+     let height = ITEM_HEIGHT - 1.0 - PINNED_FACE_INSET * 2.0;
+     let stroke = strip_ring_width(setting);
+     let mut out = Vec::new();
+-    if !outline {
++    if !outline && theme != ardia_theme::IconTheme::Default {
+         out.push(sized_glass_hue(theme, width, height, radius, c.p.dark));
+     }
+     if let Some((color, _)) = look.ring.filter(|_| stroke > 0.0) {
+diff --git a/crates/ardia-ui/src/sidebar/tile_transition/paint.rs b/crates/ardia-ui/src/sidebar/tile_transition/paint.rs
+index 9b4547a50db2eeef67c2a46e049333fe4a0f1d83..59e480eda2a58dcb1f25c2390addbd9f96cc4c40 100644
+--- a/crates/ardia-ui/src/sidebar/tile_transition/paint.rs
++++ b/crates/ardia-ui/src/sidebar/tile_transition/paint.rs
+@@ -183,6 +183,7 @@ pub fn tile_layers(
+     backdrop: Option<Arc<RenderImage>>,
+ ) -> AnyElement {
+     let extra = match fx.settled().settle {
++        Settle::Glass(IconTheme::Default) => None,
+         Settle::Glass(theme) => Some(sized_glass_hue(
+             theme,
+             frame.width,
+diff --git a/crates/ardia-ui/src/tests/sidebar_rows.rs b/crates/ardia-ui/src/tests/sidebar_rows.rs
+index fcacf587614edbe2b6a1ee1175f17220d38a025e..f5962369e22979930292675219da94afb834361c 100644
+--- a/crates/ardia-ui/src/tests/sidebar_rows.rs
++++ b/crates/ardia-ui/src/tests/sidebar_rows.rs
+@@ -468,7 +468,7 @@ fn retired_image_evicts_only_its_tile_and_keeps_panes_and_parts(cx: &mut TestApp
+ }
+ 
+ #[gpui::test]
+-fn colourful_tile_asks_for_backdrop_and_retired_backdrop_leaves_atlas(cx: &mut TestAppContext) {
++fn colourful_tile_keeps_its_glyph_and_neutral_backdrop(cx: &mut TestAppContext) {
+     let (b, [colourful, plain]) =
+         H::open_tabs(cx, ["https://www.google.com/", "https://github.com/"]);
+     b.pin_tabs(cx, &[&colourful, &plain], TabPin::TILE);
+@@ -489,38 +489,9 @@ fn colourful_tile_asks_for_backdrop_and_retired_backdrop_leaves_atlas(cx: &mut T
+     b.activate(cx, &plain);
+     assert!(b.host.pinned_backdrop_asks().is_empty());
+     b.activate(cx, &colourful);
+-    let asks = b.host.pinned_backdrop_asks();
+-    let (_, look) = asks.last().expect("asked for backdrop");
+-    assert_eq!(look.height, layout::sidebar::PINNED_TILE_HEIGHT);
+-    assert_eq!(look.radius, layout::sidebar::PINNED_TILE_RADIUS);
+-    assert!(look.width > 0.0);
+-
+-    let raster = |rgba: [u8; 4]| {
+-        Arc::new(RenderImage::new([image::Frame::new(
+-            image::RgbaImage::from_pixel(4, 4, image::Rgba(rgba)),
+-        )]))
+-    };
+-    let (shown, next) = (raster([255, 0, 0, 255]), raster([0, 0, 255, 255]));
+-    b.host.set_pinned_backdrop(Some(shown.clone()));
+-    b.activate(cx, &plain);
+-    b.activate(cx, &colourful);
+-    let handle = b.handle;
+-    let in_atlas = |cx: &mut TestAppContext, img: &Arc<RenderImage>| {
+-        handle
+-            .update(cx, |_, w, _| w.has_image_atlas_entry(img))
+-            .unwrap()
+-    };
+-    assert!(in_atlas(cx, &shown));
+-    b.host.set_pinned_backdrop(Some(next.clone()));
+-    b.host.retire_backdrop(shown.clone());
+-    handle.update(cx, |_, w, _| w.refresh()).unwrap();
+-    cx.run_until_parked();
+-    assert_eq!(b.host.retired_backdrops_left(), 1);
+-    assert!(in_atlas(cx, &shown));
+-    cx.simulate_display_frame(handle.into());
+-    cx.run_until_parked();
+-    assert_eq!(b.host.retired_backdrops_left(), 0);
+-    assert!(!in_atlas(cx, &shown) && in_atlas(cx, &next));
++    assert!(b.host.pinned_backdrop_asks().is_empty());
++    assert!(b.host.pinned_backdrop_warms().is_empty());
++    assert!(b.bounds(cx, sel("tile-icon", &colourful)).is_some());
+ }
+ 
+ #[gpui::test]
+@@ -1219,66 +1190,3 @@ fn pinned_tiles_are_painted_with_continuous_corners(cx: &mut TestAppContext) {
+         assert!((quad.corner_radii.top_left.0 - reach).abs() < 0.01);
+     }
+ }
+-
+-#[gpui::test]
+-fn a_colourful_top_app_warms_its_backdrop_before_it_is_clicked(cx: &mut TestAppContext) {
+-    let browser = Browser::open(cx);
+-    let colourful = browser.new_tab(cx, "https://www.google.com/");
+-    let plain = browser.new_tab(cx, "https://github.com/");
+-    for tab in [&colourful, &plain] {
+-        browser.act(
+-            cx,
+-            ardia_state::Action::SetPin {
+-                tab: tab.clone(),
+-                pin: Some(ardia_state::model::TabPin::TILE),
+-            },
+-        );
+-    }
+-    browser.host.set_icon_theme(
+-        colourful.clone(),
+-        ardia_theme::IconTheme::Blur {
+-            mean: ardia_theme::RgbaColor::new(0.4, 0.5, 0.6, 1.0),
+-            spread: 0.2,
+-        },
+-    );
+-    browser.host.set_icon_theme(
+-        plain.clone(),
+-        ardia_theme::IconTheme::Template {
+-            mean: ardia_theme::RgbaColor::new(0.1, 0.1, 0.1, 1.0),
+-            spread: 0.01,
+-        },
+-    );
+-    browser.act(cx, ardia_state::Action::ActivateTab { tab: plain });
+-    let warms = browser.host.pinned_backdrop_warms();
+-    assert!(
+-        !warms.is_empty(),
+-        "the unselected colourful Top App blurs its icon ahead of its first click"
+-    );
+-    let state = browser.state();
+-    let listed = state.tab(colourful.as_str()).unwrap();
+-    let colourful_icon = crate::primitives::favicon::resolve_tab_favicon(
+-        crate::primitives::favicon::tab_favicon_of(listed),
+-        &listed.url,
+-        listed.live.engine_tab_id.is_some(),
+-        browser.host.as_ref(),
+-        &listed.profile_id,
+-    );
+-    assert!(
+-        warms.iter().all(|(icon, _)| *icon == colourful_icon),
+-        "only Top Apps whose ring is blurred warm a backdrop"
+-    );
+-    assert!(browser.host.pinned_backdrop_asks().is_empty());
+-    let before = browser.host.pinned_backdrop_warms().len();
+-    browser.act(
+-        cx,
+-        ardia_state::Action::ActivateTab {
+-            tab: colourful.clone(),
+-        },
+-    );
+-    assert!(!browser.host.pinned_backdrop_asks().is_empty());
+-    assert_eq!(
+-        browser.host.pinned_backdrop_warms().len(),
+-        before,
+-        "the selected tile asks for its backdrop instead of warming it"
+-    );
+-}
+diff --git a/crates/ardia-ui/src/window/layout.rs b/crates/ardia-ui/src/window/layout.rs
+index a6b5b70946c7dc78b0f077c283c4180571564753..49c7706f0935081021fc004594b0afedfd13e193 100644
+--- a/crates/ardia-ui/src/window/layout.rs
++++ b/crates/ardia-ui/src/window/layout.rs
+@@ -1352,6 +1352,31 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn hidden_sidebar_keeps_room_for_the_page_until_it_peeks() {
++        for page_full_screen in [false, true] {
++            for trailing in [false, true] {
++                let mut page = input(EffectiveLayout::Sidebar, 0.0);
++                page.page_full_screen = page_full_screen;
++                page.trailing = trailing;
++                page.dock = 0.0;
++                page.peek = 1.0;
++                let out = chrome_layout(page);
++                assert_eq!(out.card, Rect::new(0.0, 0.0, 1512.0, 949.0));
++                let peek = out.peek.expect("revealed sidebar");
++                let edge_gap = if trailing {
++                    out.width - peek.right()
++                } else {
++                    peek.x
++                };
++                assert_eq!(edge_gap, 4.0);
++                assert_eq!(peek.y, 4.0);
++                assert_eq!(out.height - peek.bottom(), 4.0);
++                assert_eq!(out.peek_shown(), 1.0);
++            }
++        }
++    }
++
+     #[test]
+     fn full_screen_hides_the_lights() {
+         let mut full = input(EffectiveLayout::Sidebar, 9.0);
+diff --git a/crates/ardia-ui/src/window/sidebar_peek.rs b/crates/ardia-ui/src/window/sidebar_peek.rs
+index bfc521b71daa661648328225236c8914617975da..c9a4b3ef0fe3697a3f2720d5668ceef2f792631e 100644
+--- a/crates/ardia-ui/src/window/sidebar_peek.rs
++++ b/crates/ardia-ui/src/window/sidebar_peek.rs
+@@ -14,6 +14,7 @@ use crate::sidebar::edge_peek::{
+ };
+ use crate::window::browser_window::BrowserWindowView;
+ use crate::window::layout::ChromeLayout;
++use crate::window::motion::Curve;
+ 
+ pub(crate) struct SidebarEdge {
+     pub(crate) peek: EdgePeek,
+@@ -521,7 +522,7 @@ impl BrowserWindowView {
+                 crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
+             }
+             let reduce = self.reduce_motion(cx);
+-            let (duration, curve) = crate::window::motion::PEEK_MOVE;
++            let (duration, curve) = sidebar_peek_motion(reduce);
+             if !reduce {
+                 crate::window::motion::begin_chrome_motion(window);
+             }
+@@ -540,12 +541,8 @@ impl BrowserWindowView {
+                     self.look.treatment.custom.is_some(),
+                 );
+             }
+-            self.peek.go(
+-                if wanted { 1.0 } else { 0.0 },
+-                if reduce { Duration::ZERO } else { duration },
+-                curve,
+-                now,
+-            );
++            self.peek
++                .go(if wanted { 1.0 } else { 0.0 }, duration, curve, now);
+             self.note_peek_turned(wanted, window, now);
+             self.host.dispatch(Action::SetSidebarPeeking {
+                 window: self.window_id.clone(),
+@@ -594,3 +591,29 @@ fn note_sidebar_peek(bounce: bool, auto_hide_tabs: bool, theme_colours: bool) {
+         ardia_telemetry::counts::count("tab_peeks_with_auto_hide_off");
+     }
+ }
++
++fn sidebar_peek_motion(reduce_motion: bool) -> (Duration, Curve) {
++    let duration = if reduce_motion {
++        Duration::ZERO
++    } else {
++        Duration::from_millis(100)
++    };
++    (duration, Curve::DockSlide)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn sidebar_peek_uses_custom_timing_and_honors_reduce_motion() {
++        assert_eq!(
++            sidebar_peek_motion(false),
++            (Duration::from_millis(100), Curve::DockSlide)
++        );
++        assert_eq!(
++            sidebar_peek_motion(true),
++            (Duration::ZERO, Curve::DockSlide)
++        );
++    }
++}
+diff --git a/scripts/build-gpui-macos.sh b/scripts/build-gpui-macos.sh
+index 8da349d0d9a8958d83b1784e724a6cc2138527be..334ea93a87dd6c3916e422e4e99211e527d5cd97 100755
+--- a/scripts/build-gpui-macos.sh
++++ b/scripts/build-gpui-macos.sh
+@@ -811,6 +811,26 @@ else
+   printf 'build-gpui-macos: warning: %s.icon could not be compiled (actool); the app keeps a flat icon that ignores the Dark, Clear and Tinted icon styles\n' "$styled_icon" >&2
+ fi
+ 
++dock_tile_art="$repo/apps/browser/macos/Ardia-macOS/Assets.xcassets"
++noir_art="$dock_tile_art/AppIcon-noir-flat-dark.imageset/icon.png"
++if [[ $dry -eq 0 && "$brand" == release ]]; then
++  [[ -f "$noir_art" ]] || fail "missing Noir Flat dark icon for the signed Dock fallback"
++  noir_iconset="$staging_root/ArdiaNoir.iconset"
++  mkdir -p "$noir_iconset"
++  for size in 16 32 128 256 512; do
++    /usr/bin/sips -z "$size" "$size" "$noir_art" \
++      --out "$noir_iconset/icon_${size}x${size}.png" >/dev/null
++    double=$((size * 2))
++    /usr/bin/sips -z "$double" "$double" "$noir_art" \
++      --out "$noir_iconset/icon_${size}x${size}@2x.png" >/dev/null
++  done
++  /usr/bin/iconutil -c icns "$noir_iconset" -o "$contents/Resources/AppIcon.icns"
++  run plutil -replace CFBundleIconFile -string AppIcon.icns "$contents/Info.plist"
++  if plutil -extract CFBundleIconName raw "$contents/Info.plist" >/dev/null 2>&1; then
++    run plutil -remove CFBundleIconName "$contents/Info.plist"
++  fi
++  run plutil -insert ACStaticBundleIcons -string noir-flat "$contents/Info.plist"
++fi
+ 
+ embed_ublock() {
+   local extensions="$contents/Resources/Extensions"
