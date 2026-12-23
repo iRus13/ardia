@@ -34,7 +34,7 @@ NATIVE_152_BASE = "9d0bc14f571e5c8dd22257de967ff108adaa12b8"
 NATIVE_152_PATCH_SHA = "d81ffd4dc92e116c330c8737e14e4789f63f434d1d35cfe1eae5a0bd2bcef32f"
 NATIVE_175_PATCH = ROOT / "patches/native-macos-nightly175.patch"
 NATIVE_175_BASE = "661f67b83886cb5c3740c2d1ede2c940f5c71d68"
-NATIVE_175_PATCH_SHA = "9f3a27767b6092ebb7d3fc07150575b123e9b49ccc1220a1333c953c0a7c7b84"
+NATIVE_175_PATCH_SHA = "0f534d656cb6713295cb71a9641dfa4461259c6f6ecb71786040ff7f0455c554"
 NATIVE_169_PATCH = ROOT / "patches/native-macos-nightly169.patch"
 NATIVE_169_BASE = "40babe126aaa6ce2751a057d080ae99fdd188141"
 NATIVE_169_PATCH_SHA = "9fc744401c644f2a2aa820b902986ae27e4729d3e29c7d3e3b08db3551178434"
@@ -161,6 +161,18 @@ def app_commit(archive, version, build, size, expected_sha, signature):
 def check_customization(git):
     # Inspect the staged tree that will actually be built, including moved files.
     checks = {
+        # A borderless page still needs a floating sidebar. Check the consumers
+        # as well as the theme, since the tab strip also reads the peek gap.
+        "crates/ardia-theme/src": (
+            "MIN_PEEK_GAP: f32 = 4.0", "inset.max(MIN_PEEK_GAP)",
+        ),
+        "crates/ardia-ui/src/window": (
+            "width - gap.left - sidebar_width",
+            "Rect::new(x, gap.top, sidebar_width, height - gap.top - gap.bottom)",
+            "gap.radius.max(ardia_theme::tokens::radius::CONTROL)",
+        ),
+        "crates/ardia-ui/src/sidebar": ("let radius = c.layout.sidebar_peek_radius();",),
+        "crates/ardia-ui/src/live": ("layout.frame.peek.left + peek.w",),
         "crates/ardia-ui/src": (
             'id("docked-sidebar-glass")', 'id("peek-sidebar-glass")',
             "sidebar_peek_motion(reduce)", "Duration::from_millis(100)", "Curve::DockSlide",

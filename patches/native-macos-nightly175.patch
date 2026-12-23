@@ -413,6 +413,19 @@ index b6682226a55a596ddda4623f9bd0be6116bace6b..7c1485f10946cee106c66ed44be0387f
          );
          assert_eq!(zero.split_gap, 2.0);
          let wide = PageFrame::default_window(12.0);
+diff --git a/crates/ardia-ui/src/live/views.rs b/crates/ardia-ui/src/live/views.rs
+index 7e6e58c525b47aad84cf4aa902a4cbe84a687d30..5bbababb30a067fdd5d0122b47679f1e75e42b3e 100644
+--- a/crates/ardia-ui/src/live/views.rs
++++ b/crates/ardia-ui/src/live/views.rs
+@@ -797,7 +797,7 @@ pub fn alert_right_clearance(layout: &ChromeLayout, on_right: bool) -> Option<f3
+     if layout.sidebar.is_some() {
+         return Some(layout.sidebar_width);
+     }
+-    layout.peek.map(|peek| layout.frame.inset + peek.w)
++    layout.peek.map(|peek| layout.frame.peek.left + peek.w)
+ }
+ 
+ pub fn tile_badge(c: &crate::window::chrome::Chrome, tab: &Tab) -> Option<AnyElement> {
 diff --git a/crates/ardia-ui/src/primitives/controls/surfaces.rs b/crates/ardia-ui/src/primitives/controls/surfaces.rs
 index 1cc9f5ab0bda485b7398decd74dd27bf64112466..7283fe0af30ca182e1c1886f5c04741e69ae1699 100644
 --- a/crates/ardia-ui/src/primitives/controls/surfaces.rs
@@ -524,7 +537,7 @@ index e850bf271c912a47dfabaa9265b6787b264f0725..179d8fc9f0a42b2eb2d9388716c96a2d
  
      #[test]
 diff --git a/crates/ardia-ui/src/sidebar/mod.rs b/crates/ardia-ui/src/sidebar/mod.rs
-index 57d5bf9bd3bfbc314018db97ec9a2bdf637d5f79..982e9d6d04518f94614904f65f351d7aeb2e0ea2 100644
+index 57d5bf9bd3bfbc314018db97ec9a2bdf637d5f79..069f4d67cea165078a3aeeea7e9564d62306b7f1 100644
 --- a/crates/ardia-ui/src/sidebar/mod.rs
 +++ b/crates/ardia-ui/src/sidebar/mod.rs
 @@ -2125,6 +2125,16 @@ pub fn docked_sidebar(c: &Chrome, window: &Window, rect: Rect) -> AnyElement {
@@ -544,6 +557,15 @@ index 57d5bf9bd3bfbc314018db97ec9a2bdf637d5f79..982e9d6d04518f94614904f65f351d7a
          .on_drop(drag::sidebar_link_drop(c))
          .on_drop(drag::sidebar_file_drop(c))
          .child(sidebar_body(c, window))
+@@ -2141,7 +2151,7 @@ pub fn floating_sidebar(
+     painted_backdrop: Option<crate::window::backdrop_fallback::PanelFallback>,
+ ) -> AnyElement {
+     drag::note_sidebar(c.window.id.as_str(), Some((rect.x, rect.w)));
+-    let radius = c.layout.frame.radius;
++    let radius = c.layout.sidebar_peek_radius();
+     let emit = c.emit.clone();
+     let fades = !c.layout.sidebar_shows_address();
+     let shown = c.layout.peek_shown();
 diff --git a/crates/ardia-ui/src/sidebar/peek_backdrop.rs b/crates/ardia-ui/src/sidebar/peek_backdrop.rs
 index 56041ca1fc184631df806d428b43bc8073aeb51d..39f453582bdca818dcb87f1f1fe4709d11044134 100644
 --- a/crates/ardia-ui/src/sidebar/peek_backdrop.rs
@@ -681,6 +703,115 @@ index 9b4547a50db2eeef67c2a46e049333fe4a0f1d83..59e480eda2a58dcb1f25c2390addbd9f
          Settle::Glass(theme) => Some(sized_glass_hue(
              theme,
              frame.width,
+diff --git a/crates/ardia-ui/src/tests/backdrop_fallback.rs b/crates/ardia-ui/src/tests/backdrop_fallback.rs
+index 48db1258ba7e04ef7f816eb11e06167bca7ba372..f3b33364836f1cb59387fcb7f3974600e329d36c 100644
+--- a/crates/ardia-ui/src/tests/backdrop_fallback.rs
++++ b/crates/ardia-ui/src/tests/backdrop_fallback.rs
+@@ -535,7 +535,7 @@ fn panel_scene(browser: &Browser, cx: &mut TestAppContext, selector: &'static st
+         .unwrap_or_else(|| panic!("the {selector} is shown"));
+     let radius = browser.view(cx, |view| {
+         view.chrome_layout()
+-            .map(|layout| layout.frame.radius)
++            .map(|layout| layout.sidebar_peek_radius())
+             .unwrap_or_default()
+     });
+     browser.update(cx, |view, window, _| {
+diff --git a/crates/ardia-ui/src/tests/chrome_geometry.rs b/crates/ardia-ui/src/tests/chrome_geometry.rs
+index db3254feec3179326abb58874bef5f6c959de9a2..04b71ef00f30172e6782e88fbea49c06dabb2f3c 100644
+--- a/crates/ardia-ui/src/tests/chrome_geometry.rs
++++ b/crates/ardia-ui/src/tests/chrome_geometry.rs
+@@ -161,11 +161,16 @@ fn every_floating_card_rests_one_even_inset_from_the_window_with_a_concentric_co
+         assert_eq!(peek, laid.resting_peek(), "{case}");
+         let [left, top, right, bottom] = window_edge_gaps(peek, &laid);
+         let side = if input.trailing { right } else { left };
++        if near(side, laid.frame.inset) {
++            assert_eq!(laid.sidebar_peek_radius(), laid.frame.radius, "{case}");
++        } else {
++            assert_eq!(laid.sidebar_peek_radius(), want_radius.max(8.0), "{case}");
++        }
+         for (name, edge) in [("side", side), ("top", top), ("bottom", bottom)] {
+             assert!(
+-                near(edge, laid.frame.inset),
++                near(edge, gap.left),
+                 "{case}: the sidebar peek's {name} gap is {edge}, not {}",
+-                laid.frame.inset
++                gap.left
+             );
+         }
+     }
+diff --git a/crates/ardia-ui/src/tests/peek_colour_space.rs b/crates/ardia-ui/src/tests/peek_colour_space.rs
+index 927dc3d88bb6622d0636b18f9122ac9d46bb2ebf..2d95662b179b19b503ecd452a55ee58fc968de41 100644
+--- a/crates/ardia-ui/src/tests/peek_colour_space.rs
++++ b/crates/ardia-ui/src/tests/peek_colour_space.rs
+@@ -52,14 +52,14 @@ fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
+     browser.update(cx, |view, _, _| view.peek.snap(1.0));
+     browser.redraw(cx);
+     let panel = browser.drawn(cx, "peek-sidebar");
+-    let (window, page_radius) = browser.view(cx, |view| {
++    let (window, panel_radius) = browser.view(cx, |view| {
+         let window = view
+             .backdrop
+             .shown()
+             .map(|spec| spec.display_p3)
+             .expect("a window backdrop");
+-        let page_radius = view.chrome_layout().expect("a window layout").frame.radius;
+-        (window, page_radius)
++        let panel_radius = view.chrome_layout().expect("a window layout").sidebar_peek_radius();
++        (window, panel_radius)
+     });
+     let panel = cx.in_window(browser.handle.into(), |_, window, cx| {
+         window.refresh();
+@@ -91,8 +91,8 @@ fn colour_spaces(browser: &Browser, cx: &mut TestAppContext) -> Spaces {
+                         radii.bottom_left
+                     ]
+                     .into_iter()
+-                    .all(|radius| near(radius, px(page_radius))),
+-                    "the sidebar's corners {radii:?} match the page's {page_radius} pt radius"
++                    .all(|radius| near(radius, px(panel_radius))),
++                    "the sidebar's corners {radii:?} match the expected {panel_radius} pt radius"
+                 );
+                 assert!(
+                     window.rendered_scene().quads.iter().any(|quad| {
+@@ -134,7 +134,7 @@ fn the_hover_sidebar_keeps_display_p3_for_a_preset_colour(cx: &mut TestAppContex
+ }
+ 
+ #[gpui::test]
+-fn the_hover_sidebar_sits_in_the_page_frame_with_the_pages_circular_corners_at_every_frame(
++fn the_hover_sidebar_keeps_its_gap_and_circular_corners_at_every_frame(
+     cx: &mut TestAppContext,
+ ) {
+     let mut problems = Vec::new();
+@@ -157,7 +157,7 @@ fn the_hover_sidebar_sits_in_the_page_frame_with_the_pages_circular_corners_at_e
+         let panel = browser.drawn(cx, "peek-sidebar");
+         let (inset, radius, window_height) = browser.view(cx, |view| {
+             let layout = view.chrome_layout().expect("a window layout");
+-            (layout.frame.inset, layout.frame.radius, layout.height)
++            (layout.frame.inset, layout.sidebar_peek_radius(), layout.height)
+         });
+         assert_eq!(inset, f32::from(frame), "frame {frame}");
+         let gaps = [
+@@ -165,9 +165,10 @@ fn the_hover_sidebar_sits_in_the_page_frame_with_the_pages_circular_corners_at_e
+             f32::from(panel.origin.y),
+             window_height - f32::from(panel.origin.y) - f32::from(panel.size.height),
+         ];
+-        if gaps != [inset; 3] {
++        let expected_gap = inset.max(4.0);
++        if gaps != [expected_gap; 3] {
+             problems.push(format!(
+-                "frame {frame}: left, top and bottom gaps are {gaps:?}, not {inset}"
++                "frame {frame}: left, top and bottom gaps are {gaps:?}, expected {expected_gap}"
+             ));
+         }
+         let region = cx.in_window(browser.handle.into(), |_, window, cx| {
+@@ -206,7 +207,7 @@ fn the_hover_sidebar_sits_in_the_page_frame_with_the_pages_circular_corners_at_e
+         }
+         if region.1.iter().any(|corner| (corner - radius).abs() > 0.5) {
+             problems.push(format!(
+-                "frame {frame}: the sidebar's corners are {:?} pt, the page's are {radius} pt",
++                "frame {frame}: the sidebar's corners are {:?} pt, expected {radius} pt",
+                 region.1
+             ));
+         }
 diff --git a/crates/ardia-ui/src/tests/sidebar_rows.rs b/crates/ardia-ui/src/tests/sidebar_rows.rs
 index fcacf587614edbe2b6a1ee1175f17220d38a025e..f5962369e22979930292675219da94afb834361c 100644
 --- a/crates/ardia-ui/src/tests/sidebar_rows.rs
@@ -804,10 +935,44 @@ index fcacf587614edbe2b6a1ee1175f17220d38a025e..f5962369e22979930292675219da94af
 -    );
 -}
 diff --git a/crates/ardia-ui/src/window/layout.rs b/crates/ardia-ui/src/window/layout.rs
-index a6b5b70946c7dc78b0f077c283c4180571564753..49c7706f0935081021fc004594b0afedfd13e193 100644
+index a6b5b70946c7dc78b0f077c283c4180571564753..91b9d2afafe3d4f28508f5c40c9e132080f28250 100644
 --- a/crates/ardia-ui/src/window/layout.rs
 +++ b/crates/ardia-ui/src/window/layout.rs
-@@ -1352,6 +1352,31 @@ mod tests {
+@@ -216,6 +216,15 @@ impl ChromeLayout {
+         )
+     }
+ 
++    pub fn sidebar_peek_radius(&self) -> f32 {
++        let gap = self.frame.peek;
++        if gap.left == self.frame.inset {
++            self.frame.radius
++        } else {
++            gap.radius.max(ardia_theme::tokens::radius::CONTROL)
++        }
++    }
++
+     pub fn resting_peek(&self) -> Rect {
+         resting_peek(
+             self.frame,
+@@ -275,13 +284,13 @@ fn resting_peek(
+     sidebar_width: f32,
+     trailing: bool,
+ ) -> Rect {
+-    let inset = frame.inset;
++    let gap = frame.peek;
+     let x = if trailing {
+-        width - inset - sidebar_width
++        width - gap.left - sidebar_width
+     } else {
+-        inset
++        gap.left
+     };
+-    Rect::new(x, inset, sidebar_width, height - 2.0 * inset)
++    Rect::new(x, gap.top, sidebar_width, height - gap.top - gap.bottom)
+ }
+ 
+ pub fn window_corner_in(measured: Option<crate::host::WindowCorner>) -> crate::host::WindowCorner {
+@@ -1352,6 +1361,33 @@ mod tests {
          }
      }
  
@@ -829,6 +994,8 @@ index a6b5b70946c7dc78b0f077c283c4180571564753..49c7706f0935081021fc004594b0afed
 +                    peek.x
 +                };
 +                assert_eq!(edge_gap, 4.0);
++                assert_eq!(peek.w, out.sidebar_width);
++                assert!(out.sidebar_peek_radius() >= 8.0);
 +                assert_eq!(peek.y, 4.0);
 +                assert_eq!(out.height - peek.bottom(), 4.0);
 +                assert_eq!(out.peek_shown(), 1.0);
