@@ -17,9 +17,13 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Check the Apple identity and Sparkle key
+      - name: Check Developer ID, Apple notary access, and the Sparkle key
         env:
-          ARDIA_APPLE_CERTIFICATE_BASE64: ${{ secrets.ARDIA_APPLE_CERTIFICATE_BASE64 }}
-          ARDIA_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.ARDIA_APPLE_CERTIFICATE_PASSWORD }}
+          ARDIA_DEVELOPER_TEAM_ID: ${{ vars.ARDIA_DEVELOPER_TEAM_ID }}
+          ARDIA_DEVELOPER_ID_P12_BASE64: ${{ secrets.ARDIA_DEVELOPER_ID_P12_BASE64 }}
+          ARDIA_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.ARDIA_DEVELOPER_ID_P12_PASSWORD }}
+          ARDIA_NOTARY_KEY_BASE64: ${{ secrets.ARDIA_NOTARY_KEY_BASE64 }}
+          ARDIA_NOTARY_KEY_ID: ${{ secrets.ARDIA_NOTARY_KEY_ID }}
+          ARDIA_NOTARY_ISSUER_ID: ${{ secrets.ARDIA_NOTARY_ISSUER_ID }}
           ARDIA_SPARKLE_PRIVATE_KEY: ${{ secrets.ARDIA_SPARKLE_PRIVATE_KEY }}
         run: bash tools/verify-macos-release-signing.sh

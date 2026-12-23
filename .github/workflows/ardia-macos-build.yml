@@ -4,10 +4,9 @@ on:
   push:
     branches: [customization-updates]
     paths:
-      - ".github/workflows/ardia-macos-build.yml"
+      - ".github/workflows/ardia-*.yml"
       - "patches/**"
-      - "tools/build-macos-candidate.py"
-      - "tools/check-release.py"
+      - "tools/**"
   workflow_dispatch:
     inputs:
       rehearse_current:
@@ -28,12 +27,46 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  plan:
     if: github.repository == 'iRus13/ardia' && github.ref == 'refs/heads/customization-updates'
     permissions:
       contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      compile: ${{ steps.plan.outputs.compile }}
+      build: ${{ steps.plan.outputs.build }}
+      archive: ${{ steps.plan.outputs.archive }}
+      name: ${{ steps.plan.outputs.name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test the update rules
+        run: python3 tools/test-release.py
+      - name: Compare the official build with the signed feed and retained candidates
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REHEARSE_CURRENT: ${{ github.event_name == 'push' || inputs.rehearse_current }}
+          RELEASE_ENABLED: ${{ vars.ARDIA_AUTOPUBLISH == 'true' && vars.ARDIA_DEVELOPER_ID_READY == 'true' }}
+        run: python3 tools/plan-macos-build.py
+      - name: Check source compatibility before requesting a Mac
+        if: steps.plan.outputs.compile == 'true'
+        env:
+          ARDIA_GITHUB_TOKEN: ${{ github.token }}
+          ARDIA_EXPECTED_BUILD: ${{ steps.plan.outputs.build }}
+          ARDIA_EXPECTED_ARCHIVE: ${{ steps.plan.outputs.archive }}
+        run: python3 tools/check-release.py --output candidate
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.compile == 'true'
+    permissions:
+      contents: read
     runs-on: macos-26
-    timeout-minutes: 150
+    timeout-minutes: 210
     outputs:
       candidate: ${{ steps.candidate.outputs.ready }}
     steps:
@@ -43,6 +76,8 @@ jobs:
       - name: Authenticate upstream, apply the patch, and compile
         env:
           ARDIA_GITHUB_TOKEN: ${{ github.token }}
+          ARDIA_EXPECTED_BUILD: ${{ needs.plan.outputs.build }}
+          ARDIA_EXPECTED_ARCHIVE: ${{ needs.plan.outputs.archive }}
           REHEARSE_CURRENT: ${{ github.event_name == 'push' || inputs.rehearse_current }}
         run: |
           args=()
@@ -58,31 +93,36 @@ jobs:
         if: hashFiles('macos-candidate/report.json') != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: ardia-macos-candidate
+          name: ${{ needs.plan.outputs.name }}
           path: macos-candidate/
+          overwrite: true
           if-no-files-found: error
           retention-days: 3
 
   sign:
-    needs: build
-    if: vars.ARDIA_AUTOPUBLISH == 'true' && needs.build.outputs.candidate == 'true' && (github.event_name == 'schedule' || inputs.publish_release == true)
+    needs: [plan, build]
+    if: vars.ARDIA_AUTOPUBLISH == 'true' && vars.ARDIA_DEVELOPER_ID_READY == 'true' && needs.build.outputs.candidate == 'true' && (github.event_name == 'schedule' || inputs.publish_release == true)
     environment: ardia-macos-release
     permissions:
       contents: read
     runs-on: macos-26
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: ardia-macos-candidate
+          name: ${{ needs.plan.outputs.name }}
           path: macos-candidate
-      - name: Sign and verify the custom app archive and appcast
+      - name: Sign, notarize, staple and verify the archive and appcast
         env:
-          ARDIA_APPLE_CERTIFICATE_BASE64: ${{ secrets.ARDIA_APPLE_CERTIFICATE_BASE64 }}
-          ARDIA_APPLE_CERTIFICATE_PASSWORD: ${{ secrets.ARDIA_APPLE_CERTIFICATE_PASSWORD }}
+          ARDIA_DEVELOPER_TEAM_ID: ${{ vars.ARDIA_DEVELOPER_TEAM_ID }}
+          ARDIA_DEVELOPER_ID_P12_BASE64: ${{ secrets.ARDIA_DEVELOPER_ID_P12_BASE64 }}
+          ARDIA_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.ARDIA_DEVELOPER_ID_P12_PASSWORD }}
+          ARDIA_NOTARY_KEY_BASE64: ${{ secrets.ARDIA_NOTARY_KEY_BASE64 }}
+          ARDIA_NOTARY_KEY_ID: ${{ secrets.ARDIA_NOTARY_KEY_ID }}
+          ARDIA_NOTARY_ISSUER_ID: ${{ secrets.ARDIA_NOTARY_ISSUER_ID }}
           ARDIA_SPARKLE_PRIVATE_KEY: ${{ secrets.ARDIA_SPARKLE_PRIVATE_KEY }}
         run: bash tools/verify-macos-release-signing.sh macos-candidate signed-candidate
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -94,7 +134,7 @@ jobs:
 
   publish:
     needs: sign
-    if: vars.ARDIA_AUTOPUBLISH == 'true' && (github.event_name == 'schedule' || inputs.publish_release == true)
+    if: vars.ARDIA_AUTOPUBLISH == 'true' && vars.ARDIA_DEVELOPER_ID_READY == 'true' && (github.event_name == 'schedule' || inputs.publish_release == true)
     permissions:
       contents: write
     runs-on: ubuntu-24.04

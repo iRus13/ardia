@@ -1,6 +1,18 @@
 name: Prepare Ardia macOS updates
 
 on:
+  pull_request:
+    branches: [customization-updates]
+    paths:
+      - ".github/workflows/ardia-*.yml"
+      - "patches/**"
+      - "tools/**"
+  push:
+    branches: [customization-updates]
+    paths:
+      - ".github/workflows/ardia-*.yml"
+      - "patches/**"
+      - "tools/**"
   workflow_dispatch:
   schedule:
     - cron: "37 3,15 * * *"
@@ -8,21 +20,40 @@ on:
 permissions: {}
 
 concurrency:
-  group: ardia-custom-update-check
+  group: ardia-custom-update-check-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  review:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Test the saved customizations without publishing
+        run: python3 tools/test-release.py
+      - name: Verify the latest official source and patch
+        env:
+          ARDIA_GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/check-release.py --output candidate
+
   apply:
     if: github.repository == 'iRus13/ardia' && github.ref == 'refs/heads/customization-updates'
     permissions:
       contents: write
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Check out the customization
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Test the update rules
+        run: python3 tools/test-release.py
       - name: Verify the official archive and apply the customization
         env:
           ARDIA_GITHUB_TOKEN: ${{ github.token }}
