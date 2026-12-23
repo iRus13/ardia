@@ -91,6 +91,8 @@ def verify_binary(binary, framework):
 UI_TESTS = (
     "colourful_tile_keeps_its_glyph_and_neutral_backdrop",
     "sidebar_peek_uses_custom_timing_and_honors_reduce_motion",
+    "hidden_sidebar_keeps_room_for_the_page_until_it_peeks",
+    "every_floating_card_rests_one_even_inset_from_the_window_with_a_concentric_corner",
     "dropping_tabs_just_below_the_docked_tile_pins_them",
     "ctrl_tab_still_steps_through_tabs_that_are_not_split",
     "strip_tiles_and_corner_radius_follow_settings",
