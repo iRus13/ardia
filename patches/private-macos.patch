@@ -1,0 +1,43 @@
+diff --git a/crates/ardia-app/src/app_commands.rs b/crates/ardia-app/src/app_commands.rs
+index b1b02717d4633f6ab4815473de7b1e7a745e9d58..76acac5a013c92fdd81a6a2fddefcb96eeaaac58 100644
+--- a/crates/ardia-app/src/app_commands.rs
++++ b/crates/ardia-app/src/app_commands.rs
+@@ -346,7 +346,7 @@ impl AppCoordinator {
+         ) {
+             return;
+         }
+-        if !plan.updated {
++        if cfg!(target_os = "macos") || !plan.updated {
+             self.save_release_notes_in_background(plan);
+             return;
+         }
+diff --git a/crates/ardia-app/src/telemetry/mod.rs b/crates/ardia-app/src/telemetry/mod.rs
+index eeb55ba04d55a86ed8abdb465b8669f209c45885..726ded957df1bab292f1ef81feab2e6c10dd3b32 100644
+--- a/crates/ardia-app/src/telemetry/mod.rs
++++ b/crates/ardia-app/src/telemetry/mod.rs
+@@ -84,6 +84,11 @@ pub(crate) fn existing_install_for_daily(data_dir: &Path, has_saved_session: boo
+ }
+
+ pub fn start(data_dir: &Path, scratch: bool, has_saved_session: bool) {
++    // Local build: never start a telemetry client or daily worker.
++    if cfg!(target_os = "macos") {
++        crate::webkit::telemetry::set_allowed(false);
++        return;
++    }
+     let info = app_info(scratch);
+     let url = ardia_telemetry::test_endpoint(
+         scratch,
+diff --git a/crates/ardia-telemetry/src/client.rs b/crates/ardia-telemetry/src/client.rs
+index c9032e0394839a27fd0b45f76beeb4815454ce72..6f27ce7b0c7b8ebf8a0e9a7ee3229d49c40ddba8 100644
+--- a/crates/ardia-telemetry/src/client.rs
++++ b/crates/ardia-telemetry/src/client.rs
+@@ -136,6 +136,9 @@ pub struct SendRule {
+
+ impl SendRule {
+     pub fn new(info: &AppInfo, url_override: Option<&str>) -> SendRule {
++        if cfg!(target_os = "macos") {
++            return SendRule { url: String::new(), events: false, daily: false };
++        }
+         let url_override = url_override.filter(|url| !url.is_empty());
+         let shipped = !info.dev && !info.isolated;
+         SendRule {

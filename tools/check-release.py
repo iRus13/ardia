@@ -47,7 +47,9 @@ NATIVE_157_PATCH_SHA = "e83e04e938ae5e8c829ddc4d7cf02b05d177692861676fe4d3cc574b
 FORK = "https://github.com/iRus13/ardia.git"
 REPO = "https://github.com/ardia-browser/ardia"
 API = "https://api.github.com/repos/ardia-browser/ardia"
-APPCAST = "https://ardia.dev/appcast.xml"
+APPCAST = REPO + "/releases/latest/download/appcast.xml"
+PRIVACY_PATCH = ROOT / "patches/private-macos.patch"
+PRIVACY_SHA = "886df67806bc705dca59855173a1fee81e8cef564695aab529a46b3515b82eb5"
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 VERSION = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}(?:-nightly\.(?:0|[1-9][0-9]{0,5}))?")
 BUILD = re.compile(r"[1-9][0-9]{0,8}")
@@ -211,6 +213,19 @@ def merge_port_across_renames(git, patch, base, release):
     git("-c", "rerere.enabled=false", "cherry-pick", "--no-commit", "--strategy=ort", revision)
 
 
+def apply_privacy(git):
+    if (PRIVACY_PATCH.is_symlink() or not PRIVACY_PATCH.is_file()
+            or hashlib.sha256(PRIVACY_PATCH.read_bytes()).hexdigest() != PRIVACY_SHA):
+        raise ValueError("Unexpected macOS privacy patch")
+    git("apply", "--index", "--3way", PRIVACY_PATCH)
+    for path, marker in (
+        ("crates/ardia-app/src/telemetry/mod.rs", "crate::webkit::telemetry::set_allowed(false);"),
+        ("crates/ardia-telemetry/src/client.rs", "events: false, daily: false"),
+        ("crates/ardia-app/src/app_commands.rs", 'if cfg!(target_os = "macos") || !plan.updated'),
+    ):
+        git("grep", "--cached", "-q", "-F", "-e", marker, "--", path)
+
+
 def apply_patch(work, commit, version, build, *, publish_token=None):
     source = work / "source"
     source.mkdir()
@@ -301,6 +316,8 @@ def apply_patch(work, commit, version, build, *, publish_token=None):
         artwork = "--include=apps/browser/macos/Ardia-macOS/Assets.xcassets/AppIcon-*-dark.imageset/*"
         git("apply", "--check", "--index", artwork, NATIVE_143_PATCH)
         git("apply", "--index", artwork, NATIVE_143_PATCH)
+    if build >= 177:
+        apply_privacy(git)
     git("diff", "--cached", "--check")
     if build >= 175:
         check_customization(git)

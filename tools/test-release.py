@@ -21,6 +21,17 @@ class ReleaseRules(unittest.TestCase):
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), CHECK[f"NATIVE_{build}_PATCH_SHA"])
         self.assertNotIn(b"local-builder-v1", CHECK["NATIVE_175_PATCH"].read_bytes())
 
+    def test_private_build(self):
+        self.assertEqual(CHECK["APPCAST"], "https://github.com/ardia-browser/ardia/releases/latest/download/appcast.xml")
+        calls = []
+        apply = CHECK["apply_privacy"]
+        apply(lambda *args: calls.append(args))
+        self.assertEqual(calls[0], ("apply", "--index", "--3way", CHECK["PRIVACY_PATCH"]))
+        self.assertEqual(len(calls), 4)
+        with patch.dict(apply.__globals__, PRIVACY_SHA="0" * 64):
+            with self.assertRaisesRegex(ValueError, "privacy patch"):
+                apply(lambda *args: self.fail("Unverified patch reached git"))
+
     def test_upstream_cannot_change_during_build(self):
         with patch.dict(os.environ, ARDIA_EXPECTED_BUILD="175", ARDIA_EXPECTED_ARCHIVE="a" * 64):
             CHECK["check_plan"](175, "a" * 64)

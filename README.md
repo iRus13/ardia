@@ -16,6 +16,12 @@ This macOS fork of [Ardia](https://ardia.dev/) adds a floating sidebar, Liquid G
 4. An Apple Silicon runner repeats verification, checks the toolchain, runs the sidebar, pin and Control–Tab tests and compiles an optimized binary. The build checks the processor architecture and link to the official Chromium framework. An unsigned candidate is retained for three days.
 5. The separate source workflow prepares a release-specific branch under `customized/` twice a day, on relevant changes and on request. A successful source check only confirms that the patch applied. The [macOS build](https://github.com/iRus13/ardia/actions/workflows/ardia-macos-build.yml) reports compilation and test results.
 
+## Privacy in macOS builds from 177
+
+The macOS patch skips the browser telemetry client and daily activity worker, blocks event and daily uploads, and prevents automatic release-notes tabs. Manual links, feedback you submit, search suggestions, sync and the separate CLI have their own network behavior. Set `ARDIA_TELEMETRY=0` for the CLI.
+
+The build checks read the official appcast directly from GitHub Releases and still verify the archive signature and digest. GitHub receives the update requests. Each Mac must have its own approved local patch. A source branch or CI artifact alone cannot replace the installed app.
+
 ## How the two update methods differ
 
 **Locally built copies** use their own approved patches, build tools, local certificates and install-after-quit jobs. Their **Check for Updates** command starts the local builder. Merging a change here does not replace those copies, their trusted local files or any browser data.
