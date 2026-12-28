@@ -140,5 +140,57 @@ class MergeTest(unittest.TestCase):
             self.apply(175)
 
 
+class InstallerRelease(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.publish = runpy.run_path(str(Path(__file__).with_name("publish-macos-candidate.py")))["publish"]
+        self.env = self.publish.__globals__
+        (self.root / "appcast.xml").write_bytes(b"feed")
+        (self.root / "Ardia-1-custom.zip").write_bytes(b"zip")
+        (self.root / "installer.sig").write_text("image-signature")
+        self.image = self.root / "Ardia-Custom.dmg"
+        self.image.write_bytes(b"image")
+        self.env["PACKAGER"].update(
+            read_channel=lambda _: ("1", 2, "https://example.org/Ardia-1-custom.zip", 3, "zip-signature"),
+            verify_custom=lambda path, signature: self.assertEqual(
+                signature, "image-signature" if path.suffix == ".dmg" else "zip-signature"))
+
+    def test_missing_image_blocks_publish(self):
+        self.image.unlink()
+        with self.assertRaisesRegex(ValueError, "disk image"):
+            self.publish(self.root, "test", "commit")
+
+    def test_same_build_rechecks_both_downloads(self):
+        def current(path, token):
+            path.write_bytes(b"feed")
+            return "sha", 2
+
+        checked = []
+        self.env.update(read_live_feed=current, verify_public_archive=lambda tag, file, *args: checked.append(file.name))
+        self.publish(self.root, "test", "commit")
+        self.assertEqual(checked, ["Ardia-1-custom.zip", "Ardia-Custom.dmg"])
+
+    def test_changed_installer_stops_before_feed_write(self):
+        release = dict(tag_name="custom-v1", id=1, prerelease=False, draft=False, assets=[])
+        self.env.update(read_live_feed=lambda *args: ("sha", 1), require_current_revision=lambda *args: None)
+
+        def request(method, *args):
+            self.assertEqual(method, "GET")
+            return release
+
+        self.env["request"] = request
+        for name in ("Ardia-1-custom.zip", self.image.name):
+            path = self.root / name
+            release["assets"].append(dict(name=name, state="uploaded", size=path.stat().st_size,
+                                          browser_download_url="https://example.org/" + name,
+                                          digest="sha256:" + self.env["archive_digest"](path)))
+        self.env["PACKAGER"]["CHECK"]["download"] = lambda url, path, size: path.write_bytes(
+            b"wrong" if path.suffix == ".dmg" else b"zip")
+        with self.assertRaisesRegex(ValueError, "public download differs"):
+            self.publish(self.root, "test", "commit")
+
+
 if __name__ == "__main__":
     unittest.main()
