@@ -1,33 +1,42 @@
-<p align="center"><img src="docs/images/noir.png" width="88" alt="Ardia Noir icon"></p>
+<p align="center"><img src="docs/images/noir.png" width="92" alt="Ardia Noir"></p>
 <h1 align="center">Ardia Custom</h1>
-<p align="center">A floating glass sidebar, quiet pins and 14 dark Dock icons for Ardia on Apple silicon.</p>
+<p align="center">A floating glass sidebar for Ardia.<br>macOS · Apple silicon</p>
+
 <p align="center">
-  <a href="https://github.com/iRus13/ardia/releases">Releases</a> ·
-  <a href="#installation">Installation</a> ·
-  <a href="docs/RELEASES.md">Build</a> ·
-  <a href="https://ardia.dev/">Upstream</a>
+  <a href="#installation">Install</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="docs/RELEASES.md">Build guide</a> ·
+  <a href="https://github.com/iRus13/ardia/releases">Releases</a>
 </p>
 
-![Ardia Custom with six pinned tiles and the floating glass sidebar over a sunset landscape](docs/images/floating.jpg)
+![Ardia Custom with the sidebar docked beside the moonlit winter homepage on ardia.dev](docs/images/sidebar.jpg)
 
-## A sidebar that moves out of the way
+<p align="center"><sub>Ardia Custom on macOS · Winter artwork by <a href="https://ardia.dev/">Ardia</a></sub></p>
 
-Press **⌘S** to turn on Auto-Hide Tabs. Move the pointer to the edge of the window to reveal your tabs in a rounded glass panel. Press **⌘S** again to keep the sidebar open beside the page.
+## Keep tabs close
 
-- **Pins** keep their icons on neutral tiles in the default theme.
+Press **⌘S** to hide the sidebar. Move the pointer to the window’s edge to bring your tabs back in a floating glass panel. Press **⌘S** again to dock it beside the page.
+
+- **Pinned sites** keep their icons on neutral tiles in the default theme.
 - **Control–Tab** switches tabs even when the page has keyboard focus.
-- **Noir icons** give you 14 dark variations for the Dock.
+- **14 dark Dock icons** let you choose a look that fits your desktop.
 
-![Docked sidebar with pinned shortcuts and travel notes beside a blue mountain landscape](docs/images/journal.jpg)
+<details>
+<summary>See the same window with Auto-Hide on</summary>
+
+![The winter homepage fills the same Ardia window with the sidebar hidden](docs/images/auto-hide.jpg)
+
+</details>
 
 ## Installation
 
-**Looking for the custom Mac app?** Check [GitHub Releases](https://github.com/iRus13/ardia/releases) for **Ardia-Custom.dmg**. If no release includes that file, public installation is paused. The earlier certificate was revoked. Avoid the old ZIPs and unsigned test builds.
+**New to Ardia Custom?** Look for `Ardia-Custom.dmg` in [Releases](https://github.com/iRus13/ardia/releases). If there’s no DMG, public installation is paused. The Download button pictured above installs official Ardia. Avoid the older ZIPs because their signing certificate was revoked.
 
-1. Open the signed DMG and drag **Ardia** into **Applications**.
-2. Launch Ardia from Applications. Hosted builds use a signed update feed for future releases.
+**Installing a signed release** · Open the DMG and drag Ardia into Applications. Hosted builds use a signed feed for automatic updates.
 
-Already using a locally built copy? Keep using **Check for Updates**. Replacing it would change how it updates. Custom builds lack the official Apple Passwords passkey entitlement and shared Keychain groups.
+**Already using a local build?** Keep using **Check for Updates**. Your Mac builds compatible updates locally and installs them after you quit. Switching to a hosted release changes how you receive updates.
+
+Custom builds lack the official Apple Passwords passkey entitlement and shared Keychain groups.
 
 ## Privacy
 
