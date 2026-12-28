@@ -9,13 +9,13 @@
   <a href="https://github.com/iRus13/ardia/releases">Releases</a>
 </p>
 
-![Ardia Custom with the sidebar docked beside the moonlit winter homepage on ardia.dev](docs/images/sidebar.jpg)
+![Ardia Custom with the floating glass sidebar over the winter homepage on ardia.dev](docs/images/sidebar.jpg)
 
 <p align="center"><sub>Ardia Custom on macOS · Winter artwork by <a href="https://ardia.dev/">Ardia</a></sub></p>
 
 ## Keep tabs close
 
-Press **⌘S** to hide the sidebar. Move the pointer to the window’s edge to bring your tabs back in a floating glass panel. Press **⌘S** again to dock it beside the page.
+With Auto-Hide on, move the pointer to the window’s edge to reveal the floating glass sidebar. Move away to hide it. Press **⌘S** to switch between floating and docked tabs.
 
 - **Pinned sites** keep their icons on neutral tiles in the default theme.
 - **Control–Tab** switches tabs even when the page has keyboard focus.
