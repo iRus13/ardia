@@ -36,7 +36,8 @@ def request(method, path, token=None, value=None, *, archive=None):
     host = "uploads.github.com" if archive else "api.github.com"
     with closing(HTTPSConnection(host, timeout=120)) as connection:
         if archive:
-            headers.update({"Content-Type": "application/zip", "Content-Length": str(archive.stat().st_size)})
+            mime = "application/x-apple-diskimage" if archive.suffix == ".dmg" else "application/zip"
+            headers.update({"Content-Type": mime, "Content-Length": str(archive.stat().st_size)})
             with archive.open("rb") as source:
                 connection.request(method, path, source, headers)
         else:
@@ -122,7 +123,14 @@ def publish(folder, token, commit):
     if archive.is_symlink() or not archive.is_file() or archive.stat().st_size != length:
         raise ValueError("The archive does not match its signed feed")
     PACKAGER["verify_custom"](archive, signature)
-    checksum = archive_digest(archive)
+    image = folder / "Ardia-Custom.dmg"
+    if image.is_symlink() or not image.is_file() or not 0 < image.stat().st_size <= 512 * 1024 * 1024:
+        raise ValueError("Missing or invalid disk image")
+    image_signature = (folder / "installer.sig").read_text(encoding="ascii").strip()
+    PACKAGER["verify_custom"](image, image_signature)
+    image_url = url.rsplit("/", 1)[0] + "/" + image.name
+    assets = [(archive, url, length, archive_digest(archive), signature),
+              (image, image_url, image.stat().st_size, archive_digest(image), image_signature)]
     live = folder / "current-appcast.xml"
     original_sha, current = read_live_feed(live, token)
     if current > build:
@@ -134,7 +142,8 @@ def publish(folder, token, commit):
     if current == build:
         if live.read_bytes() != feed.read_bytes():
             raise ValueError("A different signed feed already uses this build number")
-        verify_public_archive(tag_path, archive, url, length, checksum, signature)
+        for asset in assets:
+            verify_public_archive(tag_path, *asset)
         print(f"Build {build} is already published and verified.")
         return
     require_current_revision(token, commit)
@@ -151,7 +160,9 @@ def publish(folder, token, commit):
             raise ValueError("More than one release has the candidate tag")
         release = matches[0] if matches else request("POST", RELEASES, token, {
             "tag_name": tag, "target_commitish": commit, "name": f"Ardia {version} · macOS Custom Edition",
-            "body": f"{marker}\n\n[Upstream notes](https://github.com/ardia-browser/ardia/releases/tag/v{version})",
+            "body": (f"{marker}\n\n[Download Ardia Custom for Apple silicon]({image_url})\n\n"
+                     "Open the DMG and drag Ardia into Applications. The ZIP is for automatic updates.\n\n"
+                     f"[Upstream notes](https://github.com/ardia-browser/ardia/releases/tag/v{version})"),
             "draft": True, "prerelease": prerelease, "make_latest": "false",
         })
     if release["tag_name"] != tag or release["prerelease"] is not prerelease:
@@ -160,14 +171,16 @@ def publish(folder, token, commit):
     if release["draft"]:
         if not (release["body"] or "").startswith(marker):
             raise ValueError("Existing draft belongs to another release process")
-        if not archive_matches(release, archive, url, checksum):
-            request("POST", release_path + "/assets?" + urlencode({"name": archive.name}), token, archive=archive)
+        for file, link, _, digest, _ in assets:
+            if not archive_matches(release, file, link, digest):
+                request("POST", release_path + "/assets?" + urlencode({"name": file.name}), token, archive=file)
         draft = request("GET", release_path, token)
-        if not archive_matches(draft, archive, url, checksum):
-            raise ValueError("GitHub did not confirm the uploaded archive")
+        if not all(archive_matches(draft, file, link, digest) for file, link, _, digest, _ in assets):
+            raise ValueError("GitHub did not confirm both release files")
         require_current_revision(token, commit)
         request("PATCH", release_path, token, {"draft": False, "make_latest": "false"})
-    verify_public_archive(tag_path, archive, url, length, checksum, signature)
+    for asset in assets:
+        verify_public_archive(tag_path, *asset)
 
     current_sha, current = read_live_feed(live, token)
     if current > build or (current == build and live.read_bytes() == feed.read_bytes()):

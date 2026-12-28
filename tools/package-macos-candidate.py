@@ -175,14 +175,40 @@ def verify_distribution(app, team, info):
     run("/usr/sbin/spctl", "--assess", "--type", "execute", "--verbose=4", app)
 
 
-def notarize(app, work, team, info, notary_key, key_id, issuer):
-    submission = work / "notarize.zip"
-    zip_app(app, submission)
+def create_image(app, work, image):
+    contents = work / "installer"
+    contents.mkdir()
+    run("/usr/bin/ditto", app, contents / "Ardia.app")
+    (contents / "Applications").symlink_to("/Applications")
+    run("/usr/bin/hdiutil", "create", "-volname", "Ardia Custom", "-fs", "HFS+",
+        "-format", "UDZO", "-srcfolder", contents, image, timeout=600)
+
+
+def check_image(image, work, check_app):
+    run("/usr/bin/hdiutil", "verify", image)
+    mount = work / "mounted"
+    mount.mkdir()
+    run("/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, image)
+    try:
+        if (mount / "Applications").readlink() != Path("/Applications"):
+            raise ValueError("Incorrect Applications shortcut")
+        check_app(mount / "Ardia.app")
+    finally:
+        run("/usr/bin/hdiutil", "detach", mount)
+
+
+def submit_for_notarization(submission, notary_key, key_id, issuer):
     result = json.loads(run("/usr/bin/xcrun", "notarytool", "submit", submission, "--key", notary_key,
                             "--key-id", key_id, "--issuer", issuer, "--wait", "--timeout", "30m",
                             "--output-format", "json", capture=True, timeout=2100))
     if result.get("status") != "Accepted":
         raise ValueError("Apple did not accept the notarization submission")
+
+
+def notarize(app, work, team, info, notary_key, key_id, issuer):
+    submission = work / "notarize.zip"
+    zip_app(app, submission)
+    submit_for_notarization(submission, notary_key, key_id, issuer)
     run("/usr/bin/xcrun", "stapler", "staple", app)
     verify_distribution(app, team, info)
 
@@ -253,11 +279,24 @@ def package(candidate, output, sparkle, sparkle_key, keychain, identity, team, n
         # A notarized ZIP cannot be stapled. Create a fresh ZIP from the
         # stapled app, then assess exactly what the end user would unpack.
         output.mkdir()
+        image = output / "Ardia-Custom.dmg"
+        create_image(app, work, image)
+        run(*sign, image)
+        submit_for_notarization(image, notary_key, key_id, issuer)
+        run("/usr/bin/xcrun", "stapler", "staple", image)
+        run("/usr/bin/xcrun", "stapler", "validate", image)
+        run("/usr/bin/codesign", "--verify", "--strict", image)
+        run("/usr/sbin/spctl", "--assess", "--type", "open", "--context", "context:primary-signature", image)
+        check_image(image, work, lambda mounted: verify_distribution(mounted, team, info))
+
         archive = output / f"Ardia-{version}-custom.zip"
         zip_app(app, archive)
         run("/usr/bin/ditto", "-x", "-k", archive, work / "verified")
         verify_distribution(work / "verified/Ardia.app", team, info)
         signer = [sparkle, "--ed-key-file", sparkle_key]
+        image_signature = run(*signer, "-p", image, capture=True, quiet=True).decode().strip()
+        verify_custom(image, image_signature)
+        (output / "installer.sig").write_text(image_signature, encoding="ascii")
         signature = run(*signer, "-p", archive, capture=True, quiet=True).decode().strip()
         if not re.fullmatch(r"[A-Za-z0-9+/]{86}==", signature):
             raise ValueError("Sparkle returned an invalid archive signature")
